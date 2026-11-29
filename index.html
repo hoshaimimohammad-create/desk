@@ -165,6 +165,7 @@ nav button.need::after,#wkBackup.need::after{content:"";display:inline-block;wid
 @media (max-width:520px){.stats{grid-template-columns:repeat(2,1fr)}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 .tag.eta{background:var(--wait-soft);color:var(--ink,inherit);font-weight:600}
+.rett td:first-child,.rett td:last-child{white-space:normal;min-width:8em}
 .sumt th,.sumt td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:center}.sumt td:first-child{text-align:left}
 </style>
 
@@ -320,8 +321,8 @@ function daySumHTML(d,rows0){const rows=rows0.map(r=>rcvRow(d,r));
 function dayRetHTML(d,rows0,rcv){const R=rows0.map(r=>poR(d,r)).map(r=>[r,retOf(d,r)]).filter(x=>x[1]);if(!R.length)return "";
   const f=n=>Number(n||0).toLocaleString("en-US"),nm=id=>S.schools[id].en||S.schools[id].name,sent=rows0.reduce((a,r)=>{const p=poR(d,r);return a+(p.am||0)+(p.pm||0)},0),ret=R.reduce((a,[,o])=>a+o.n,0);
   const ks=[...new Set(R.flatMap(([,o])=>Object.keys(o.it)))];
-  return `<div style="border:2px solid var(--bad,#c0392b);border-radius:10px;padding:10px 12px;margin-top:12px"><h4 style="margin:0 0 6px">↩ Returns this day</h4>
-  <div style="overflow-x:auto"><table class="sumt" style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left">School</th><th>Sent (PO)</th><th>Received</th><th>Returned</th>${ks.map(k=>`<th>${esc(INAME[k]||k)} returned</th>`).join("")}<th style="text-align:left">Reason</th></tr></thead><tbody>
+  return `<div style="border:2px solid var(--bad,#c0392b);border-radius:10px;padding:10px 12px;margin-top:12px;min-width:0"><h4 style="margin:0 0 6px">↩ Returns this day</h4>
+  <div style="overflow-x:auto"><table class="sumt rett" style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left">School</th><th>Sent (PO)</th><th>Received</th><th>Returned</th>${ks.map(k=>`<th>${esc(INAME[k]||k)} returned</th>`).join("")}<th style="text-align:left">Reason</th></tr></thead><tbody>
   ${R.map(([r,o])=>`<tr><td>${esc(nm(r.id))}${rec(d,r.id).cancel?" <small>(not received)</small>":""}</td><td>${f(o.tot)}</td><td>${f(o.tot-o.n)}</td><td><b>${f(o.n)}</b></td>${ks.map(k=>`<td>${o.it[k]?f(o.it[k]):"-"}</td>`).join("")}<td style="text-align:left">${esc(o.why)}</td></tr>`).join("")}</tbody></table></div>
   <p class="status-line" style="margin:8px 0 0"><b>Sent (PO) ${f(sent)} − returned ${f(ret)} = received ${f(sent-ret)}</b>${sent-ret===rcv?" ✅ = Total snacks above (Waybill Tracker)":` ⚠ Total snacks above is ${f(rcv)}`}. The PO keeps the sent quantity; the returns are deducted in the GRN and the SCN.</p></div>`}
 function attachmentButton(kind,id,label){
