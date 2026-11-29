@@ -787,8 +787,8 @@ function poRetBox(d){const kg=Object.assign({},PPK0,S.po.ppk||{}),R=poRows(d).ma
   ${sk.length?`<p class="status-line">🚫 Not in this PO (not delivered): ${esc(sk.map(r=>nm(r.id)+" "+((r.am||0)+(r.pm||0))+" snacks"+(rec(d,r.id).skipNote?" – "+rec(d,r.id).skipNote:"")).join(" · "))}</p>`:""}</section>`}
 function renderTR(){return renderPOAny("tr")}
 function pomCalc(mon,from,to){const t=todayISO(),days=sortedDays().filter(d=>d>=PO_FROM&&d.slice(0,7)===mon&&d<=t&&(!from||+d.slice(8)>=from)&&(!to||+d.slice(8)<=to)&&dayRows(d).length);
-  const L=PO_LINES.map(([code,name,u,price],i)=>({i,code,u,price,q:0}));let parcels=0,miss=new Set();const per=[];
-  days.forEach(d=>{const c=poCalc(d);c.lines.forEach((l,i)=>{L[i].q+=l.q||0});c.miss.forEach(m=>miss.add(m));parcels+=c.parcels;per.push({d,parcels:c.parcels,total:c.total,tr:c.trTotal})});
+  const L=PO_LINES.map(([code,name,u,price],i)=>({i,code,u,price,q:0,pcs:0}));let parcels=0,miss=new Set();const per=[];
+  days.forEach(d=>{const c=poCalc(d);c.lines.forEach((l,i)=>{L[i].q+=l.q||0;if(l.u==="kg")L[i].pcs+=c.tot[l.code]||0;else if(l.u==="kgfv")L[i].pcs+=FV.reduce((a,k)=>a+(c.tot[k]||0),0)});c.miss.forEach(m=>miss.add(m));parcels+=c.parcels;per.push({d,parcels:c.parcels,total:c.total,tr:c.trTotal})});
   L.forEach(l=>{l.q=Math.round(l.q*100)/100;l.cost=l.q*l.price;l.tva=l.i>=9?l.cost*TVA:0;l.after=l.cost+l.tva});
   const sub=L.reduce((a,l)=>a+l.cost,0),tva=L.reduce((a,l)=>a+l.tva,0),disc=(sub+tva)*DISC,total=sub+tva-disc,tr=parcels*TRANS_PRICE,trTva=tr*TVA;
   return {mon,days,L,parcels,sub,tva,disc,total,tr,trTva,trTotal:tr+trTva,per,miss:[...miss]}}
@@ -854,12 +854,12 @@ async function pomXls(){
   const m=S.pomMon,parts=pomParts(m).map(([t,a,b])=>[t,pomCalc(m,a,b)]),all=parts[2][1],wb=new ExcelJS.Workbook(),thin={style:"thin",color:{argb:"FFB0B8BE"}},bd={top:thin,left:thin,bottom:thin,right:thin},M='"$"#,##0.00',Q='#,##0.##';
   const hdr=r=>r.eachCell(c=>{c.font={bold:true,color:{argb:"FFFFFFFF"}};c.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF18232B"}};c.border=bd;c.alignment={horizontal:"center",vertical:"middle",wrapText:true}});
   const box=r=>r.eachCell({includeEmpty:true},c=>{c.border=bd});const bold=r=>r.eachCell(c=>{c.font={bold:true}});const fill=(r,col)=>r.eachCell({includeEmpty:true},c=>{c.fill={type:"pattern",pattern:"solid",fgColor:{argb:col||"FFDCF1E4"}}});
-  const ws=wb.addWorksheet("Reconciliation");ws.columns=[{width:36},{width:14},{width:12},{width:11},{width:16},{width:13},{width:16}];
+  const ws=wb.addWorksheet("Reconciliation");ws.columns=[{width:36},{width:14},{width:12},{width:11},{width:16},{width:13},{width:16},{width:14}];
   ws.addRow(["PO reconciliation · "+monName(m)+" (until "+todayISO()+")"]).font={bold:true,size:14};
-  parts.forEach(([t,c])=>{ws.addRow([]);const tr=ws.addRow([t+(c.days.length?"  ·  "+c.days.length+" days · "+dShort(c.days[0])+" to "+dShort(c.days[c.days.length-1]):"  ·  no days yet")]);tr.font={bold:true,size:12};
+  parts.forEach(([t,c],pi)=>{const wm=pi===2;ws.addRow([]);const tr=ws.addRow([t+(c.days.length?"  ·  "+c.days.length+" days · "+dShort(c.days[0])+" to "+dShort(c.days[c.days.length-1]):"  ·  no days yet")]);tr.font={bold:true,size:12};
     if(!c.days.length)return;
-    hdr(ws.addRow(["Item","Unit","Quantity","Unit price","Cost before TVA","TVA 11%","Cost after TVA"]));
-    c.L.filter(l=>l.q).forEach(l=>{const r=ws.addRow([PO_LINES[l.i][1],POF.unit[l.i],l.q,POF.price[l.i],l.cost,l.tva||null,l.after]);box(r);r.getCell(3).numFmt=Q;r.getCell(4).numFmt="0.00##";[5,6,7].forEach(i=>r.getCell(i).numFmt=M)});
+    hdr(ws.addRow(["Item","Unit","Quantity","Unit price","Cost before TVA","TVA 11%","Cost after TVA",...(wm?["Pieces (for kg)"]:[])]));
+    c.L.filter(l=>l.q).forEach(l=>{const r=ws.addRow([PO_LINES[l.i][1],POF.unit[l.i],l.q,POF.price[l.i],l.cost,l.tva||null,l.after,...(wm?[l.pcs||null]:[])]);box(r);r.getCell(3).numFmt=Q;if(wm)r.getCell(8).numFmt="#,##0";r.getCell(4).numFmt="0.00##";[5,6,7].forEach(i=>r.getCell(i).numFmt=M)});
     let r=ws.addRow(["Subtotal","","","",c.sub,c.tva,c.sub+c.tva]);box(r);bold(r);[5,6,7].forEach(i=>r.getCell(i).numFmt=M);
     r=ws.addRow(["Discount ("+DPCT+"%)","","","","","",-c.disc]);box(r);r.getCell(7).numFmt=M;
     r=ws.addRow(["Total Snack PO","","","","","",c.total]);box(r);bold(r);fill(r);r.getCell(7).numFmt=M;
