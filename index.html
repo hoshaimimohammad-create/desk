@@ -98,7 +98,8 @@ select.st:disabled{opacity:1;cursor:default;-webkit-appearance:none;appearance:n
 .scan-box{margin:8px 0}.vh{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;overflow:hidden;clip:rect(0 0 0 0)}.scan-lbl{cursor:pointer;display:inline-flex;align-items:center}.scan-lbl.busy{opacity:.5;pointer-events:none}.scan-msg{margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--wait-soft)}.scan-msg.ok{background:var(--ok-soft)}.scan-msg.warn{background:var(--bad-soft)}
 .wbt-bar .chip[aria-pressed="true"]{background:var(--bad);color:#fff;border-color:var(--bad)}
 #view.searching .wb-top{display:none}
-#view[data-tab="wb"] .nav-now{display:none}
+#view[data-tab="wb"] .ymsel{display:flex;flex-wrap:wrap;gap:8px 14px;margin:6px 0}.ymsel label{display:flex;align-items:center;gap:6px;font:600 .9rem var(--f-body);color:var(--muted)}.ymsel select{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:10px;padding:6px 10px;font:700 .95rem var(--f-body);cursor:pointer;max-width:100%}
+.nav-now{display:none}
 .nav-now{font-size:.9rem;margin:2px 0 6px;color:var(--ink)}.nav-now b{color:var(--accent)}.mchip{font-weight:700}
 small.items{display:block;color:var(--ink-2,inherit);opacity:.85}small.items.alg{color:var(--warn)}.alg-pills{grid-column:1/-1;margin-top:2px}.row>.sub,.row>.card{grid-column:1/-1}
 select.st{appearance:none;-webkit-appearance:none;border:0;border-radius:999px;padding:5px 12px;font:600 .82rem var(--f-body);cursor:pointer;min-width:98px;text-align:center}
@@ -211,9 +212,9 @@ const monName=m=>new Date(m+"-15T12:00:00").toLocaleDateString(LOC(),{month:"lon
 /* Year row, then the months of the chosen year (month names only). */
 const monOnly=m=>new Date(m+"-15T12:00:00").toLocaleDateString(LOC(),{month:"long"});
 function ymPick(mons,y){const ms=mons.filter(m=>m.slice(0,4)===y),t=todayISO().slice(0,7);return ms.includes(t)?t:ms[ms.length-1]}
-function ymBar(mons,cur,attr){const y=cur.slice(0,4),ys=[...new Set(mons.map(m=>m.slice(0,4)))];
-  return `<div class="bar" role="group" aria-label="Year">${ys.map(x=>`<button class="chip mchip" type="button" data-ym="${attr}|${x}" aria-pressed="${x===y}">${x}</button>`).join("")}</div>
-  <div class="bar" role="group" aria-label="Month">${mons.filter(m=>m.slice(0,4)===y).map(m=>`<button class="chip mchip" type="button" ${attr}="${m}" aria-pressed="${m===cur}">${esc(monOnly(m))}</button>`).join("")}</div>`}
+function ymBar(mons,cur,attr,wsel){const y=cur.slice(0,4),ys=[...new Set(mons.map(m=>m.slice(0,4)))];
+  return `<div class="ymsel" role="group" aria-label="Year and month"><label>Year <select data-ysel="${attr}">${ys.map(x=>`<option value="${x}"${x===y?" selected":""}>${x}</option>`).join("")}</select></label>
+  <label>Month <select data-msel="${attr}">${mons.filter(m=>m.slice(0,4)===y).map(m=>`<option value="${m}"${m===cur?" selected":""}>${esc(monOnly(m))}</option>`).join("")}</select></label>${wsel||""}</div>`}
 const dnum=iso=>new Date(iso+"T12:00:00").toLocaleDateString(LOC(),{day:"numeric"});
 const loadDay=D=>{const x=new Date(D+"T12:00:00");x.setDate(x.getDate()-1);if(x.getDay()===0)x.setDate(x.getDate()-1);return x.getFullYear()+"-"+String(x.getMonth()+1).padStart(2,"0")+"-"+String(x.getDate()).padStart(2,"0")};
 const loadFor=L=>Object.keys(S.days).sort().find(D=>D>L&&!S.days[D].holiday&&(S.days[D].rows||[]).length&&loadDay(D)===L)||null;
@@ -223,8 +224,7 @@ function navHTML(days){
   const inMon=days.filter(d=>d.slice(0,7)===mon),weeks=[...new Set(inMon.map(wkStart))];
   const wk=wkStart(S.day),wi=weeks.indexOf(wk)+1,inWk=inMon.filter(d=>wkStart(d)===wk);
   return `<div class="nav-now">${EN()?"Working on":"عم نشتغل على"}: <b>${esc(monName(mon))}</b> · <b>Week ${wi}</b> · ${esc(dayName(S.day))}</div>
-  ${ymBar(months,mon,"data-month")}
-  <div class="bar" role="group" aria-label="الأسبوع">${weeks.map((w,i)=>{const ds=inMon.filter(d=>wkStart(d)===w);return `<button class="chip" data-week="${w}" aria-pressed="${w===wk}">Week ${i+1} <small>(${dnum(ds[0])}–${dnum(ds[ds.length-1])})</small></button>`}).join("")}</div>
+  ${ymBar(months,mon,"data-month",`<label>Week <select data-wsel="1">${weeks.map((w,i)=>{const ds=inMon.filter(d=>wkStart(d)===w);return `<option value="${w}"${w===wk?" selected":""}>Week ${i+1} (${dnum(ds[0])}–${dnum(ds[ds.length-1])})</option>`}).join("")}</select></label>`)}
   <div class="bar" role="group" aria-label="اليوم">${inWk.map(d=>`<button class="chip" data-day="${d}" aria-pressed="${d===S.day}">${short(d)}</button>`).join("")}</div>`}
 const short=iso=>{const d=new Date(iso+"T12:00:00");return d.toLocaleDateString(LOC(),{weekday:"short",day:"numeric"})};
 function toast(t){const el=$("#toast");el.textContent=t;el.hidden=false;clearTimeout(toast.t);toast.t=setTimeout(()=>el.hidden=true,2200)}
@@ -1496,6 +1496,11 @@ document.addEventListener("input",e=>{if(hyField(e.target)!==undefined){const el
 document.getElementById("tabs").addEventListener("click",e=>{const b=e.target.closest("button[data-tab]");if(!b||!canReadTab(b.dataset.tab))return;S.tab=b.dataset.tab;document.querySelectorAll("#tabs button").forEach(x=>x.setAttribute("aria-selected",x===b));try{localStorage.setItem("tab",S.tab)}catch(_){}render();window.scrollTo(0,0)});
 document.addEventListener("focusout",e=>{if(hyField(e.target)!==undefined){clearTimeout(hyT);hyCommit(e.target)}});
 document.addEventListener("change",e=>{
+  {const t=e.target,mo=a=>[...new Set(sortedDays().filter(d=>a!=="data-pommon"||d>=PO_FROM).map(d=>d.slice(0,7)))];
+    const setM=(a,m)=>{if(!m)return;if(a==="data-pommon")S.pomMon=m;else if(a==="data-repmon")S.repMon=m;else S.day=pickIn(sortedDays().filter(d=>d.slice(0,7)===m))};
+    if(t.dataset&&t.dataset.ysel){setM(t.dataset.ysel,ymPick(mo(t.dataset.ysel),t.value));render();return}
+    if(t.dataset&&t.dataset.msel){setM(t.dataset.msel,t.value);render();return}
+    if(t.dataset&&t.dataset.wsel){const m=S.day.slice(0,7);S.day=pickIn(sortedDays().filter(d=>d.slice(0,7)===m&&wkStart(d)===t.value));render();return}}
   if(e.target.id==="hy_date"){if(e.target.value){S.hygDay=e.target.value;render()}return}
   if(hyField(e.target)!==undefined){clearTimeout(hyT);hyCommit(e.target);return}
   if(e.target.id==="qcMonth"){S.qcMonth=e.target.value;render();return}
@@ -1533,11 +1538,6 @@ document.addEventListener("click",async e=>{
   }
   {const rm=e.target.closest&&e.target.closest("[data-repmon],[data-reppart]");if(rm){if(rm.dataset.repmon)S.repMon=rm.dataset.repmon;else S.repPart=+rm.dataset.reppart;render();return}if(e.target.id==="repWord"){repWord(e.target);return}if(e.target.id==="repXls"){repXls();return}}{const pm=e.target.closest&&e.target.closest("[data-pommon]");if(pm){S.pomMon=pm.dataset.pommon;render();return}if(e.target.id==="pomXls"){pomXls();return}}
   {const j=e.target.closest&&e.target.closest("[data-jump]");if(j){const id=j.dataset.jump;if(id==="top")window.scrollTo({top:0,behavior:"smooth"});else document.getElementById(id)?.scrollIntoView({behavior:"smooth"});return}}
-  {const yb=e.target.closest&&e.target.closest("[data-ym]");if(yb){const [a,y]=yb.dataset.ym.split("|");
-    if(a==="data-pommon"){S.pomMon=ymPick([...new Set(sortedDays().filter(d=>d>=PO_FROM).map(d=>d.slice(0,7)))],y)}
-    else if(a==="data-repmon"){S.repMon=ymPick([...new Set(sortedDays().map(d=>d.slice(0,7)))],y)}
-    else{const m=ymPick([...new Set(sortedDays().map(d=>d.slice(0,7)))],y);S.day=pickIn(sortedDays().filter(d=>d.slice(0,7)===m))}
-    render();return}}
   const t=e.target;
   const dayB=t.closest("[data-day]");if(dayB){S.day=dayB.dataset.day;render();return}
   const monB=t.closest("[data-month]");if(monB){S.day=pickIn(sortedDays().filter(d=>d.slice(0,7)===monB.dataset.month));render();return}
