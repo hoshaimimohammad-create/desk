@@ -208,6 +208,12 @@ const EN=()=>S.tab!=="po"&&S.tab!=="tr";const LOC=()=>"en-GB";
 const dayName=iso=>{const d=new Date(iso+"T12:00:00");return d.toLocaleDateString(LOC(),{weekday:"long",day:"numeric",month:"long"})};
 const wkStart=iso=>{const d=new Date(iso+"T12:00:00");const k=(d.getDay()+6)%7;d.setDate(d.getDate()-k);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 const monName=m=>new Date(m+"-15T12:00:00").toLocaleDateString(LOC(),{month:"long",year:"numeric"});
+/* Year row, then the months of the chosen year (month names only). */
+const monOnly=m=>new Date(m+"-15T12:00:00").toLocaleDateString(LOC(),{month:"long"});
+function ymPick(mons,y){const ms=mons.filter(m=>m.slice(0,4)===y),t=todayISO().slice(0,7);return ms.includes(t)?t:ms[ms.length-1]}
+function ymBar(mons,cur,attr){const y=cur.slice(0,4),ys=[...new Set(mons.map(m=>m.slice(0,4)))];
+  return `<div class="bar" role="group" aria-label="Year">${ys.map(x=>`<button class="chip mchip" type="button" data-ym="${attr}|${x}" aria-pressed="${x===y}">${x}</button>`).join("")}</div>
+  <div class="bar" role="group" aria-label="Month">${mons.filter(m=>m.slice(0,4)===y).map(m=>`<button class="chip mchip" type="button" ${attr}="${m}" aria-pressed="${m===cur}">${esc(monOnly(m))}</button>`).join("")}</div>`}
 const dnum=iso=>new Date(iso+"T12:00:00").toLocaleDateString(LOC(),{day:"numeric"});
 const loadDay=D=>{const x=new Date(D+"T12:00:00");x.setDate(x.getDate()-1);if(x.getDay()===0)x.setDate(x.getDate()-1);return x.getFullYear()+"-"+String(x.getMonth()+1).padStart(2,"0")+"-"+String(x.getDate()).padStart(2,"0")};
 const loadFor=L=>Object.keys(S.days).sort().find(D=>D>L&&!S.days[D].holiday&&(S.days[D].rows||[]).length&&loadDay(D)===L)||null;
@@ -217,7 +223,7 @@ function navHTML(days){
   const inMon=days.filter(d=>d.slice(0,7)===mon),weeks=[...new Set(inMon.map(wkStart))];
   const wk=wkStart(S.day),wi=weeks.indexOf(wk)+1,inWk=inMon.filter(d=>wkStart(d)===wk);
   return `<div class="nav-now">${EN()?"Working on":"عم نشتغل على"}: <b>${esc(monName(mon))}</b> · <b>Week ${wi}</b> · ${esc(dayName(S.day))}</div>
-  <div class="bar" role="group" aria-label="الشهر">${months.map(m=>`<button class="chip mchip" data-month="${m}" aria-pressed="${m===mon}">${esc(monName(m))}</button>`).join("")}</div>
+  ${ymBar(months,mon,"data-month")}
   <div class="bar" role="group" aria-label="الأسبوع">${weeks.map((w,i)=>{const ds=inMon.filter(d=>wkStart(d)===w);return `<button class="chip" data-week="${w}" aria-pressed="${w===wk}">Week ${i+1} <small>(${dnum(ds[0])}–${dnum(ds[ds.length-1])})</small></button>`}).join("")}</div>
   <div class="bar" role="group" aria-label="اليوم">${inWk.map(d=>`<button class="chip" data-day="${d}" aria-pressed="${d===S.day}">${short(d)}</button>`).join("")}</div>`}
 const short=iso=>{const d=new Date(iso+"T12:00:00");return d.toLocaleDateString(LOC(),{weekday:"short",day:"numeric"})};
@@ -841,7 +847,7 @@ function renderPOM(){
   if(!S.pomMon||!mons.includes(S.pomMon))S.pomMon=mons.includes(todayISO().slice(0,7))?todayISO().slice(0,7):mons[mons.length-1];
   const m=S.pomMon,parts=pomParts(m).map(([t,a,b])=>[t,pomCalc(m,a,b)]),all=parts[2][1],$m=x=>"$"+money(x),f=n=>Number(n||0).toLocaleString("en-US",{maximumFractionDigits:2});
   const p1=parts[0][1];
-  return `<div class="bar">${mons.map(x=>`<button class="chip" data-pommon="${x}" aria-pressed="${x===m}">${esc(monName(x))}</button>`).join("")}<button class="btn" type="button" id="pomXls">⬇ Excel</button></div>
+  return `${ymBar(mons,m,"data-pommon")}<div class="bar"><button class="btn" type="button" id="pomXls">⬇ Excel</button></div>
   <p class="status-line">Reconciliation periods: 1–15 and 16–end of month, then the whole month. Days until today only. Same quantities and prices as the daily PO.</p>
   ${all.miss.length?`<p class="warn-t">⚠ Pieces per kg missing for: ${esc(all.miss.join(", "))}</p>`:""}
   ${parts.map(([t,c],k)=>pomBlock(t,c,k===2)).join("")}
@@ -1328,7 +1334,7 @@ function renderRep(){
   if(S.repPart==null)S.repPart=2;
   const R=repData(S.repMon,S.repPart);
   return `<section class="card"><h3 style="margin:0 0 6px">📑 Month Report</h3><p class="status-line" style="margin:0 0 8px">One report with everything for the period: distribution, items, PO and transport costs, waybills and scans, not delivered, issues with photos, QC, weights, hygiene, drivers, and data gaps. Days until today only.</p>
-  <div class="bar">${mons.map(x=>`<button class="chip" type="button" data-repmon="${x}" aria-pressed="${x===S.repMon}">${esc(monName(x))}</button>`).join("")}</div>
+  ${ymBar(mons,S.repMon,"data-repmon")}
   <div class="bar">${repParts(S.repMon).map(([t],i)=>`<button class="chip" type="button" data-reppart="${i}" aria-pressed="${i===S.repPart}">${esc(t)}</button>`).join("")}</div>
   <div class="bar"><button class="btn" type="button" id="repWord">⬇ Report (Word)</button><button class="btn ghost" type="button" id="repXls">⬇ All data (Excel)</button></div></section>
   ${R.days.length?`<div class="stats">${R.kpi.map(([l,v])=>`<div class="stat"><b style="font-size:1.05rem">${esc(String(v))}</b><span>${esc(l)}</span></div>`).join("")}</div>
@@ -1527,6 +1533,11 @@ document.addEventListener("click",async e=>{
   }
   {const rm=e.target.closest&&e.target.closest("[data-repmon],[data-reppart]");if(rm){if(rm.dataset.repmon)S.repMon=rm.dataset.repmon;else S.repPart=+rm.dataset.reppart;render();return}if(e.target.id==="repWord"){repWord(e.target);return}if(e.target.id==="repXls"){repXls();return}}{const pm=e.target.closest&&e.target.closest("[data-pommon]");if(pm){S.pomMon=pm.dataset.pommon;render();return}if(e.target.id==="pomXls"){pomXls();return}}
   {const j=e.target.closest&&e.target.closest("[data-jump]");if(j){const id=j.dataset.jump;if(id==="top")window.scrollTo({top:0,behavior:"smooth"});else document.getElementById(id)?.scrollIntoView({behavior:"smooth"});return}}
+  {const yb=e.target.closest&&e.target.closest("[data-ym]");if(yb){const [a,y]=yb.dataset.ym.split("|");
+    if(a==="data-pommon"){S.pomMon=ymPick([...new Set(sortedDays().filter(d=>d>=PO_FROM).map(d=>d.slice(0,7)))],y)}
+    else if(a==="data-repmon"){S.repMon=ymPick([...new Set(sortedDays().map(d=>d.slice(0,7)))],y)}
+    else{const m=ymPick([...new Set(sortedDays().map(d=>d.slice(0,7)))],y);S.day=pickIn(sortedDays().filter(d=>d.slice(0,7)===m))}
+    render();return}}
   const t=e.target;
   const dayB=t.closest("[data-day]");if(dayB){S.day=dayB.dataset.day;render();return}
   const monB=t.closest("[data-month]");if(monB){S.day=pickIn(sortedDays().filter(d=>d.slice(0,7)===monB.dataset.month));render();return}
