@@ -637,13 +637,15 @@ async function qcSubmit(){
       if(S.db.saveQc)await S.db.saveQc(date,rec,ex);else await col.doc(date).set(rec);qcReset();toast(ex?`Added to the ${date} report`:"QC report saved")}
   }catch(err){stat.textContent="Not saved: "+(err.message||err.code)}
   btn.disabled=false}
+/* Until 30 Nov 2026 the return was calculated (received - waybill kg). From 1 Dec 2026 it is typed by hand; old days stay as they were. */
+const WT_MANUAL_FROM="2026-12-01";
 function wtRows(d){
   const c=poCalc(d),kg=Object.assign({},PPK0,S.po.ppk||{});
   return FV.filter(k=>c.tot[k]).map(k=>{const w=S.weights.find(x=>x._id===d+"_"+k)||{};
     const pcs=c.tot[k],exp=kg[k]>0?r2(pcs/kg[k]):null;
-    const rin=w.in??"";let bad="",ret="",short=0;
-    if(rin!==""&&exp!=null){const df=r2(Number(rin)-exp);ret=df>0?df:0;short=(df<0&&-df>Math.max(exp*0.03,1))?r2(-df):0}
-    return {k,name:INAME[k]||k,pcs,exp,in:rin,bad,ret,short,note:w.note||""}})}
+    const rin=w.in??"",man=d>=WT_MANUAL_FROM;let bad="",ret=man?(w.ret??""):"",short=0;
+    if(rin!==""&&exp!=null){const df=r2(Number(rin)-exp);if(!man)ret=df>0?df:0;short=(df<0&&-df>Math.max(exp*0.03,1))?r2(-df):0}
+    return {k,name:INAME[k]||k,pcs,exp,in:rin,bad,ret,man,short,note:w.note||""}})}
 function renderWt(){
   const days=sortedDays().filter(d=>d>=PO_FROM);
   if(!S.ready.days)return `<div class="empty">Loading…</div>`;
@@ -653,12 +655,12 @@ function renderWt(){
   const tot=f=>r2(rows.reduce((a,r)=>a+(Number(r[f])||0),0));
   return `${navHTML(days)}
   <section class="card"><h3>F&amp;V weight form · ${esc(dayName(d))}</h3>
-  <p class="status-line">Fill <b>Received kg</b> only. Pieces come from the Waybill Tracker (re-read every day, old days too). Waybill kg = pieces ÷ pieces per kg. If Received is more than Waybill kg, the difference goes to Returned to supplier automatically. A small gap under the Waybill kg (up to 3%) is normal, because Waybill kg is an estimate from pieces. Print the form every day and attach it to the PO.</p>
+  <p class="status-line">${d>=WT_MANUAL_FROM?"Fill <b>Received kg</b> and <b>Returned to supplier kg</b> by hand.":"Fill <b>Received kg</b> only. If Received is more than Waybill kg, the difference goes to Returned to supplier automatically (days before 1 December)."} Pieces come from the Waybill Tracker (re-read every day, old days too). Waybill kg = pieces ÷ pieces per kg. A small gap under the Waybill kg (up to 3%) is normal, because Waybill kg is an estimate from pieces. Print the form every day and attach it to the PO.</p>
   ${S.days[d]&&S.days[d].src==="order"?`<div class="flag">⚠ Waybill Tracker for this day is not filled yet. Pieces shown are from the ORDER for now; they change to the tracker numbers automatically.</div>`:`<p class="status-line">Pieces source: Waybill Tracker${S.days[d]&&S.days[d].trkAt?` · last read ${esc(String(S.days[d].trkAt).slice(0,16).replace("T"," "))}`:""}</p>`}
   ${rows.length?`<div class="tbl"><table class="wt-tbl"><thead><tr><th>Item</th><th>Pieces</th><th>Waybill kg</th><th>Received kg</th><th>Returned to supplier kg</th><th>Note</th></tr></thead><tbody>
   ${rows.map(r=>`<tr><td><b>${esc(r.name)}</b></td><td class="n">${r.pcs.toLocaleString("en")}</td><td class="n">${r.exp==null?`<small class="warn-t">no pcs/kg</small>`:r.exp.toLocaleString("en")}</td>
   <td><input type="number" step="0.01" min="0" inputmode="decimal" data-wt="${d}|${r.k}" data-f="in" value="${n(r.in)}">${r.short?`<small style="color:var(--bad);font-weight:600">Short ${r.short.toLocaleString("en")} kg</small>`:""}</td>
-  <td class="n">${n(r.ret)===""?"—":r.ret.toLocaleString("en")}</td>
+  <td${r.man?"":' class="n"'}>${r.man?`<input type="number" step="0.01" min="0" inputmode="decimal" data-wt="${d}|${r.k}" data-f="ret" value="${n(r.ret)}">`:n(r.ret)===""?"—":r.ret.toLocaleString("en")}</td>
   <td><input data-wt="${d}|${r.k}" data-f="note" value="${esc(r.note)}" placeholder="reason"></td></tr>`).join("")}
   <tr class="sum"><td>Total</td><td class="n">${tot("pcs").toLocaleString("en")}</td><td class="n">${tot("exp").toLocaleString("en")}</td><td class="n">${tot("in").toLocaleString("en")}</td><td class="n">${tot("ret").toLocaleString("en")}</td><td></td></tr>
   </tbody></table></div>`:`<div class="empty">No fruits or vegetables on this day.</div>`}
@@ -1305,9 +1307,9 @@ function repData(m,pi){
   R.secs.push({k:"qc",title:"Quality control (raw material inspection)",intro:qcs.length+" QC reports ("+qr.length+" items inspected)"+(qr.filter(r=>/reject/i.test(r[7])).length?" · "+qr.filter(r=>/reject/i.test(r[7])).length+" rejected":"")+". "+(qMiss.length?"No QC report for: "+qMiss.map(repD).join(", ")+".":"Every delivery day has a QC report ✓ (Saturday has no QC: distribution only, no packing)")+(qcs.filter(q=>q.flag).length?" Flagged: "+qcs.filter(q=>q.flag).map(q=>repD(q.date)+" ("+(q.note||"")+")").join("; "):""),
     cols:[["Dist. date",10],["Packing",9],["Product",18],["Qty insp.",9],["Weight",8],["Expiry",10],["Findings / defects",22],["Decision",14]],rows:qr});
   // weights
-  const wr=[],wMiss=[];days.forEach(d=>{let rows=[];try{rows=wtRows(d)}catch(_){}rows.forEach(w=>{if(w.in===""&&w.pcs>=500)wMiss.push(repD(d)+" "+w.name);wr.push([repD(d),w.name,w.pcs,w.exp??"",w.in,w.in!==""&&w.exp!=null?r2(w.in-w.exp):"",w.note||""])})});R.wMiss=wMiss;
-  R.secs.push({k:"wt",title:"Weights: fruits and vegetables",intro:"Expected kg = pieces distributed ÷ pieces per kg. Received kg from the receiving form / invoice. Positive difference = extra quantity returned to the supplier."+(wMiss.length?" Not filled: "+wMiss.join(", ")+".":""),
-    cols:[["Date",11],["Item",12],["Pieces",10,1],["Expected kg",11,1],["Received kg",11,1],["Difference kg",11,1],["Note",34]],rows:wr});
+  const wr=[],wMiss=[];days.forEach(d=>{let rows=[];try{rows=wtRows(d)}catch(_){}rows.forEach(w=>{if(w.in===""&&w.pcs>=500)wMiss.push(repD(d)+" "+w.name);wr.push([repD(d),w.name,w.pcs,w.exp??"",w.in,w.in!==""&&w.exp!=null?r2(w.in-w.exp):"",w.ret??"",w.note||""])})});R.wMiss=wMiss;
+  R.secs.push({k:"wt",title:"Weights: fruits and vegetables",intro:"Expected kg = pieces distributed ÷ pieces per kg. Received kg from the receiving form / invoice. Returned kg: calculated as the positive difference until 30 November, typed by hand from 1 December."+(wMiss.length?" Not filled: "+wMiss.join(", ")+".":""),
+    cols:[["Date",11],["Item",12],["Pieces",10,1],["Expected kg",11,1],["Received kg",11,1],["Difference kg",11,1],["Returned kg",11,1],["Note",23]],rows:wr});
   // hygiene
   const hd=Object.keys(S.hyg).filter(inR).sort(),hr=hd.map(d=>{const x=S.hyg[d],k=hyCount(x);const no=HY_ALL.filter(([n])=>(x.a||{})[n]==="no").map(([n,tx])=>"#"+n+" "+tx+((x.c||{})[n]?" ("+x.c[n]+")":""));return [repD(d),x.inspector||"",k.yes,k.no,k.na,k.left,[...no,x.action?"Action: "+x.action:""].filter(Boolean).join(" · ")]});
   const hMiss=days.filter(d=>d>="2026-11-17"&&(!S.hyg[loadDay(d)]||hyCount(S.hyg[loadDay(d)]).left>0));R.hMiss=hMiss;R.hd=hd;
