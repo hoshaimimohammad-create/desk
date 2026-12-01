@@ -713,10 +713,12 @@ async function wtWord(btn){
 /* ---------- PO ---------- */
 const PO_LINES=[["AP","Apples","kg"],["BA","Bananas","kg"],["PE","Pears","kg"],["GP","Green Sour Plums (Janerik)","kg"],["PL","Plums","kg"],["NE","Nectarines","kg"],["CA","Carrots","kg"],["CU","Cucumbers","kg"],["MI","Milk UHT 125 mL","pc"],["PN","Roasted Peanuts 30 g","pc"],["MN","Raw Nuts","pc"],["KK","Kaak bi Halib 70 g","pc"],["BC","Coco-Raisin Brioche 80 g","pc"],["BD","Date Brioche 80 g","pc"],["CLEAN","Cleaning & Washing F&V","kgfv"],["SAN","Sanitization F&V","kgfv"],["WRAP","Protective Wrapping Paper","fvpc"],["PRINT","Multi-colour printing","parcel"],["BAG","Printed Paper Snack Bag","parcel"],["PACK","Packaging & Assembly per parcel","parcel"]].map(l=>l.concat([Number((TD.PRICES||{})[l[0]])||0]));
 const FV=["AP","BA","PE","GP","PL","NE","CA","CU"];
+/* Bananas are not washed, sanitized or wrapped: those three services count every fruit and vegetable except bananas (all days). */
+const FV_SVC=FV.filter(k=>k!=="BA");
 const PPK0={AP:5.88,BA:7.14,PE:5.26,CA:6.66,CU:7.14};
 const TRANS_PRICE=Number(TD.TRANS_PRICE)||0,TVA=0.11,DISC=Number(TD.DISC)||0,DPCT=+(DISC*100).toFixed(6);
 const r2=x=>Math.round(x*100)/100;
-/* Wrapping paper (WRAP, unit "fvpc") is only for fruits and vegetables: qty = F&V pieces, not all parcels. */
+/* Wrapping paper (WRAP, unit "fvpc") is only for fruits and vegetables (bananas excluded): qty = F&V pieces, not all parcels. */
 /* From 1 Dec 2026 (WT_MANUAL_FROM) the PO takes the weighed kg of a fruit or vegetable: Received kg − Returned to supplier kg
    from the Weights page. When Received kg is empty that day, the PO falls back to pieces ÷ pieces per kg (the range). */
 function poWeighed(d,code){if(d<WT_MANUAL_FROM)return null;const w=(S.weights||[]).find(x=>x._id===d+"_"+code);
@@ -729,13 +731,13 @@ function poCalc(d){
   const lines=PO_LINES.map(([code,name,u,price])=>{let q=0,note="";
     let src="";
     if(u==="kg"){const pcs=tot[code]||0;if(pcs){const w=poWeighed(d,code);
-      if(w){q=w.q;fvkg+=q;src="w";note="⚖ weighed: received "+w.in+" kg"+(w.ret?" − returned "+w.ret+" kg":"")+" ("+pcs+" pcs)"}
-      else if(kg[code]>0){q=r2(pcs/kg[code]);fvkg+=q;src="r";note="≈ range: "+pcs+" pcs ÷ "+kg[code]+" pcs/kg"}else{fvOk=false;miss.push(INAME[code]||code);note=pcs+" pcs · pieces per kg missing"}}}
+      if(w){q=w.q;if(FV_SVC.includes(code))fvkg+=q;src="w";note="⚖ weighed: received "+w.in+" kg"+(w.ret?" − returned "+w.ret+" kg":"")+" ("+pcs+" pcs)"}
+      else if(kg[code]>0){q=r2(pcs/kg[code]);if(FV_SVC.includes(code))fvkg+=q;src="r";note="≈ range: "+pcs+" pcs ÷ "+kg[code]+" pcs/kg"}else{fvOk=false;miss.push(INAME[code]||code);note=pcs+" pcs · pieces per kg missing"}}}
     else if(u==="pc")q=tot[code]||0;
     else if(u==="parcel")q=parcels;
-    else if(u==="fvpc"){q=FV.reduce((a,k)=>a+(tot[k]||0),0);if(q)note="wrapping = fruit and vegetable pieces only ("+q+" pcs)"}
+    else if(u==="fvpc"){q=FV_SVC.reduce((a,k)=>a+(tot[k]||0),0);if(q)note="wrapping = fruit and vegetable pieces, bananas excluded ("+q+" pcs)"}
     return {code,name,u,price,q,note,src}});
-  lines.forEach(l=>{if(l.u==="kgfv"){l.q=r2(fvkg);if(!fvOk)l.note="some items missing pieces per kg"}l.t=l.q*l.price});
+  lines.forEach(l=>{if(l.u==="kgfv"){l.q=r2(fvkg);l.note=fvOk?"fruit and vegetable kg, bananas excluded":"some items missing pieces per kg"}l.t=l.q*l.price});
   const sub=lines.reduce((a,l)=>a+l.t,0),tva=lines.slice(9).reduce((a,l)=>a+l.t,0)*TVA,disc=(sub+tva)*DISC,total=sub+tva-disc;
   const tr=parcels*TRANS_PRICE,trTva=tr*TVA;
   const extra=Object.keys(tot).filter(k=>!PO_LINES.some(l=>l[0]===k));
@@ -806,7 +808,7 @@ function poRetBox(d){const kg=Object.assign({},PPK0,S.po.ppk||{}),R=poRows(d).ma
 function renderTR(){return renderPOAny("tr")}
 function pomCalc(mon,from,to){const t=todayISO(),days=sortedDays().filter(d=>d>=PO_FROM&&d.slice(0,7)===mon&&d<=t&&(!from||+d.slice(8)>=from)&&(!to||+d.slice(8)<=to)&&dayRows(d).length);
   const L=PO_LINES.map(([code,name,u,price],i)=>({i,code,u,price,q:0,pcs:0,w:0,r:0}));let parcels=0,miss=new Set();const per=[];
-  days.forEach(d=>{const c=poCalc(d);c.lines.forEach((l,i)=>{L[i].q+=l.q||0;if(l.src==="w")L[i].w++;else if(l.src==="r")L[i].r++;if(l.u==="kg")L[i].pcs+=c.tot[l.code]||0;else if(l.u==="kgfv")L[i].pcs+=FV.reduce((a,k)=>a+(c.tot[k]||0),0)});c.miss.forEach(m=>miss.add(m));parcels+=c.parcels;per.push({d,parcels:c.parcels,total:c.total,tr:c.trTotal})});
+  days.forEach(d=>{const c=poCalc(d);c.lines.forEach((l,i)=>{L[i].q+=l.q||0;if(l.src==="w")L[i].w++;else if(l.src==="r")L[i].r++;if(l.u==="kg")L[i].pcs+=c.tot[l.code]||0;else if(l.u==="kgfv")L[i].pcs+=FV_SVC.reduce((a,k)=>a+(c.tot[k]||0),0)});c.miss.forEach(m=>miss.add(m));parcels+=c.parcels;per.push({d,parcels:c.parcels,total:c.total,tr:c.trTotal})});
   L.forEach(l=>{l.q=Math.round(l.q*100)/100;l.cost=l.q*l.price;l.tva=l.i>=9?l.cost*TVA:0;l.after=l.cost+l.tva});
   const sub=L.reduce((a,l)=>a+l.cost,0),tva=L.reduce((a,l)=>a+l.tva,0),disc=(sub+tva)*DISC,total=sub+tva-disc,tr=parcels*TRANS_PRICE,trTva=tr*TVA;
   return {mon,days,L,parcels,sub,tva,disc,total,tr,trTva,trTotal:tr+trTva,per,miss:[...miss]}}
@@ -831,8 +833,8 @@ function pomRets(days){const kg=Object.assign({},PPK0,S.po.ppk||{}),out=[];
   days.forEach(d=>{let has=null;poRows(d).forEach(r=>{const o=retOf(d,r);if(!o)return;has=has||poCalc(d).lines;let fv=0;
     const add=(i,pcs,q)=>{const price=PO_LINES[i][3],cost=q*price,tva=i>=9?cost*TVA:0;
       out.push({d,school:S.schools[r.id]?.en||S.schools[r.id]?.name||r.id,item:PO_LINES[i][1],unit:POF.unit[i],pcs,q,price,cost,tva,after:cost+tva,why:o.why,svc:i>=14})};
-    Object.entries(o.it).forEach(([k,pcs])=>{const i=PO_LINES.findIndex(l=>l[0]===k);if(i<0||i>=14||!pcs)return;const kgU=PO_LINES[i][2]==="kg",q=kgU?r2(pcs/(kg[k]||1)):pcs;if(kgU)fv+=q;add(i,pcs,q)});
-    PO_LINES.forEach(([,, u],i)=>{if(i<14||!has[i].q)return;const fvp=FV.reduce((a,k)=>a+(o.it[k]||0),0),q=u==="kgfv"?r2(fv):u==="parcel"?o.n:u==="fvpc"?fvp:0;if(q)add(i,u==="parcel"||u==="fvpc"?q:"",q)})})});
+    Object.entries(o.it).forEach(([k,pcs])=>{const i=PO_LINES.findIndex(l=>l[0]===k);if(i<0||i>=14||!pcs)return;const kgU=PO_LINES[i][2]==="kg",q=kgU?r2(pcs/(kg[k]||1)):pcs;if(kgU&&FV_SVC.includes(k))fv+=q;add(i,pcs,q)});
+    PO_LINES.forEach(([,, u],i)=>{if(i<14||!has[i].q)return;const fvp=FV_SVC.reduce((a,k)=>a+(o.it[k]||0),0),q=u==="kgfv"?r2(fv):u==="parcel"?o.n:u==="fvpc"?fvp:0;if(q)add(i,u==="parcel"||u==="fvpc"?q:"",q)})})});
   return out}
 /* Returns are deducted twice: goods in the GRN, and transportation in the SCN (no transport is paid for snacks that did not arrive). */
 function retCalc(days){const G=pomRets(days),T=[];
@@ -925,7 +927,7 @@ function grnRows(d,c){const qc=S.qc.find(q=>q.date===d),sat=new Date(d+"T12:00:0
     let dec="Completed";if(!svc){const it=qc?qcItems(qc).filter(t=>GRN_RE[k]&&GRN_RE[k].test(t.product||"")):[];dec=it.length?[...new Set(it.map(t=>t.decision||qc.decision||""))].join(" / "):!qc?(sat?"No QC (Saturday)":"No QC report"):"Not in the QC report"}
     const rem=!rq?"":svc?`Not delivered: ${rq} ${l.u==="kgfv"?"kg of F&V":l.u==="fvpc"?"F&V pieces":"parcels"}, not to be charged (${why[i].join(", ")}).${iss}`
       :`Returned to supplier: ${pcs[i]||rq} pcs${l.u==="kg"?" ("+rq+" kg)":""}, not delivered (${why[i].join(" pcs, ")} pcs).${iss}`;
-    return {desc:PO_LINES[i][1],q:l.q,unit:POF.unit[i],rec:r2(l.q-rq),dec,ok:!/reject/i.test(dec),rem}})}
+    return {desc:POF.desc[i]||PO_LINES[i][1],q:l.q,unit:POF.unit[i],rec:r2(l.q-rq),dec,ok:!/reject/i.test(dec),rem}})}
 /* The GRN form has 9 item rows (5-13). When a day has more lines, copy row 13 and move everything below it down. */
 function grnGrow(x,extra){if(extra<=0)return x;
   const sh=ref=>ref.replace(/([A-Z]+)(\d+)/g,(m,c,n)=>c+(+n>=14?+n+extra:n)),shAbs=ref=>ref.replace(/\$([A-Z]+)\$(\d+)/g,(m,c,n)=>"$"+c+"$"+(+n>=14?+n+extra:n));
@@ -970,18 +972,38 @@ async function poMonthDownload(mon,kind){
     await S.downloads.save({filename:(kind==="tr"?"Transportation_PO_":"Snack_PO_")+monName(mon).replace(/\s+/g,"_")+"_until_"+days[days.length-1]+".zip",data:buf});toast(days.length+" files downloaded")}
   catch(e){if(e.code!=="declined")toast("Not downloaded: "+(e.message||e.code))}
 }
+/* Snack Po sheet: the 20 item rows are rows 9-28 (line i = row 9+i). Lines that were not ordered are DELETED (not hidden):
+   their rows go, every row below moves up, and the formulas, merged cells, size and print area follow. */
+function poDropRows(x,keep){const K=keep.map(i=>9+i),drop=20-K.length;if(!drop)return x;
+  const nr=r=>r<9?r:r<=28?(K.includes(r)?9+K.indexOf(r):null):r-drop,last=8+K.length;
+  const tvaRows=keep.filter(i=>i>=9).map(i=>"H"+nr(9+i));
+  const fix=(f,r)=>{if(r>=9&&r<=last)return "G"+r+"*D"+r;
+    if(/^SUM\(H9:H28\)$/.test(f))return K.length?"SUM(H9:H"+last+")":"0";
+    if(/\*11%$/.test(f))return tvaRows.length?"("+tvaRows.join("+")+")*11%":"0";
+    return f.replace(/\b([A-Z]{1,3})(\d+)\b/g,(m,c,n)=>{const v=nr(+n);return v==null?m:c+v})};
+  x=x.replace(/<row r="(\d+)"([^>]*?)(\/>|>([\s\S]*?)<\/row>)/g,(m,r,at,end,body)=>{const o=+r,n=nr(o);if(n==null)return "";
+    at=at.replace(/\s*hidden="[^"]*"/,"");if(end==="/>")return '<row r="'+n+'"'+at+'/>';
+    body=body.replace(/<c r="([A-Z]+)\d+"/g,(a,c)=>'<c r="'+c+n+'"')
+      .replace(/<f[^>]*?\/>|<f[^>]*?>([\s\S]*?)<\/f>/g,(a,f)=>"<f>"+fix(f===undefined?"G"+o+"*D"+o:f,n)+"</f>");
+    if(n>=9&&n<=last)body=body.replace(/<c r="H(\d+)"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/,(a,_,ca,inner)=>{const v=((inner||"").match(/<v>[\s\S]*?<\/v>/)||[""])[0];
+      return '<c r="H'+n+'"'+ca.replace(/\s*t="[^"]*"/,"")+'><f>G'+n+'*D'+n+'</f>'+v+'</c>'});
+    return '<row r="'+n+'"'+at+'>'+body+'</row>'});
+  x=x.replace(/<mergeCell ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"\/>/g,(m,a,r1,b,r2)=>{const n1=nr(+r1),n2=nr(+r2);return n1==null||n2==null?"":'<mergeCell ref="'+a+n1+':'+b+n2+'"/>'});
+  x=x.replace(/<mergeCells count="\d+"/,()=>'<mergeCells count="'+(x.match(/<mergeCell ref=/g)||[]).length+'"');
+  return x.replace(/<dimension ref="([A-Z]+\d+):([A-Z]+)(\d+)"/,(m,a,c,r)=>'<dimension ref="'+a+':'+c+nr(+r)+'"')}
 async function poBuild(d,kind){
   const tr=kind==="tr",c=poCalc(d);
   const bin=Uint8Array.from(atob(PO_TPL),ch=>ch.charCodeAt(0));const zip=await JSZip.loadAsync(bin);
   const setC=(x,ref,v)=>{const re=new RegExp('<c r="'+ref+'"([^>]*?)(?:/>|>([\\s\\S]*?)</c>)');const m=x.match(re);if(!m)throw new Error("cell "+ref);
     const at=m[1].replace(/\s*t="[^"]*"/,""),f=((m[2]||"").match(/<f>[\s\S]*?<\/f>/)||[""])[0];const body=f+(v==null||v===""?"":"<v>"+v+"</v>");
     return x.replace(re,()=>body?'<c r="'+ref+'"'+at+'>'+body+'</c>':'<c r="'+ref+'"'+at+'/>')};
-  const pd=xdate(isoOf(prevDay(d))),dd=xdate(d);
+  const pd=xdate(isoOf(prevDay(d))),dd=xdate(d);let delRows=0;
   if(!tr){let x=await zip.file("xl/worksheets/sheet1.xml").async("string");
     x=setC(x,"H2",pd);x=setC(x,"C5",dd);let sub=0,tv=0;
     let n=0;c.lines.forEach((l,i)=>{const h=(l.q||0)*POF.price[i],r=9+i;sub+=h;if(i>=9)tv+=h;x=setC(x,"D"+r,l.q||null);x=setC(x,"H"+r,h);
-      if(l.q)x=setC(x,"A"+r,++n);x=x.replace(new RegExp('<row r="'+r+'"([^>]*?)>'),(m0,at)=>'<row r="'+r+'"'+at.replace(/\s*hidden="[^"]*"/,"")+(l.q?"":' hidden="1"')+'>')});
+      if(l.q)x=setC(x,"A"+r,++n)});
     const tva=tv*0.11,disc=(sub+tva)*DISC;x=setC(x,"H29",sub);x=setC(x,"H30",tva);x=setC(x,"H32",disc);x=setC(x,"H33",sub+tva-disc);
+    x=poDropRows(x,c.lines.map((l,i)=>l.q?i:-1).filter(i=>i>=0));delRows=20-c.lines.filter(l=>l.q).length;
     zip.file("xl/worksheets/sheet1.xml",x);
     zip.file("xl/worksheets/sheet2.xml",grnFill(await zip.file("xl/worksheets/sheet2.xml").async("string"),d,c))}
   else{let x=await zip.file("xl/worksheets/sheet3.xml").async("string");const h=c.parcels*TRANS_PRICE;
@@ -990,7 +1012,8 @@ async function poBuild(d,kind){
     zip.file("xl/worksheets/sheet4.xml",scnFill(await zip.file("xl/worksheets/sheet4.xml").async("string"),d,c))}
   const show=tr?["Transportation PO","Transportation SCN"]:["Snack Po","Snack GRN"],first=tr?3:1;
   let wbx=await zip.file("xl/workbook.xml").async("string");
-  if(!tr){const extra=Math.max(0,grnRows(d,c).length-9);if(extra)wbx=wbx.replace(/('Snack GRN'!\$A\$1:\$K\$)(\d+)/,(m,a,n)=>a+(+n+extra))}
+  if(!tr){const extra=Math.max(0,grnRows(d,c).length-9);if(extra)wbx=wbx.replace(/('Snack GRN'!\$A\$1:\$K\$)(\d+)/,(m,a,n)=>a+(+n+extra));
+    if(delRows)wbx=wbx.replace(/('Snack Po'!\$A\$1:\$I\$)(\d+)/,(m,a,n)=>a+(+n-delRows))}
   wbx=wbx.replace(/<sheet name="([^"]+)"([^>]*?)\/>/g,(a,n,r)=>`<sheet name="${n}"${r.replace(/\s*state="[^"]*"/,"")}${show.includes(n)?"":' state="hidden"'}/>`)
     .replace(/activeTab="\d+"/,'activeTab="'+(first-1)+'"').replace(/<calcPr([^>]*?)\/>/,(a,r)=>'<calcPr'+r.replace(/\s*fullCalcOnLoad="[^"]*"/,"")+' fullCalcOnLoad="1"/>');
   zip.file("xl/workbook.xml",wbx);
