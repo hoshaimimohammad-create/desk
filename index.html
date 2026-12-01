@@ -716,15 +716,23 @@ const FV=["AP","BA","PE","GP","PL","NE","CA","CU"];
 const PPK0={AP:5.88,BA:7.14,PE:5.26,CA:6.66,CU:7.14};
 const TRANS_PRICE=Number(TD.TRANS_PRICE)||0,TVA=0.11,DISC=Number(TD.DISC)||0,DPCT=+(DISC*100).toFixed(6);
 const r2=x=>Math.round(x*100)/100;
+/* From 1 Dec 2026 (WT_MANUAL_FROM) the PO takes the weighed kg of a fruit or vegetable: Received kg − Returned to supplier kg
+   from the Weights page. When Received kg is empty that day, the PO falls back to pieces ÷ pieces per kg (the range). */
+function poWeighed(d,code){if(d<WT_MANUAL_FROM)return null;const w=(S.weights||[]).find(x=>x._id===d+"_"+code);
+  if(!w||w.in===""||w.in==null||!isFinite(+w.in))return null;const ret=w.ret===""||w.ret==null||!isFinite(+w.ret)?0:+w.ret;
+  return {in:+w.in,ret,q:Math.max(0,r2(+w.in-ret))}}
 function poCalc(d){
   const tot={};let parcels=0;
   poRows(d).forEach(r=>{parcels+=(r.am||0)+(r.pm||0);Object.entries(r.it||{}).forEach(([k,v])=>tot[k]=(tot[k]||0)+v)});
   const kg=Object.assign({},PPK0,S.po.ppk||{}),miss=[];let fvkg=0,fvOk=true;
   const lines=PO_LINES.map(([code,name,u,price])=>{let q=0,note="";
-    if(u==="kg"){const pcs=tot[code]||0;if(pcs){if(kg[code]>0){q=r2(pcs/kg[code]);fvkg+=q;note=pcs+" pcs ÷ "+kg[code]+" pcs/kg"}else{fvOk=false;miss.push(INAME[code]||code);note=pcs+" pcs · pieces per kg missing"}}}
+    let src="";
+    if(u==="kg"){const pcs=tot[code]||0;if(pcs){const w=poWeighed(d,code);
+      if(w){q=w.q;fvkg+=q;src="w";note="⚖ weighed: received "+w.in+" kg"+(w.ret?" − returned "+w.ret+" kg":"")+" ("+pcs+" pcs)"}
+      else if(kg[code]>0){q=r2(pcs/kg[code]);fvkg+=q;src="r";note="≈ range: "+pcs+" pcs ÷ "+kg[code]+" pcs/kg"}else{fvOk=false;miss.push(INAME[code]||code);note=pcs+" pcs · pieces per kg missing"}}}
     else if(u==="pc")q=tot[code]||0;
     else if(u==="parcel")q=parcels;
-    return {code,name,u,price,q,note}});
+    return {code,name,u,price,q,note,src}});
   lines.forEach(l=>{if(l.u==="kgfv"){l.q=r2(fvkg);if(!fvOk)l.note="some items missing pieces per kg"}l.t=l.q*l.price});
   const sub=lines.reduce((a,l)=>a+l.t,0),tva=lines.slice(9).reduce((a,l)=>a+l.t,0)*TVA,disc=(sub+tva)*DISC,total=sub+tva-disc;
   const tr=parcels*TRANS_PRICE,trTva=tr*TVA;
@@ -760,7 +768,7 @@ function poFormHTML(c,kind){
   ${sumRow("Subtotal المجموع",m2(c.tr))}${sumRow("Sales tax / TVA ضريبة المبيعات",m2(c.trTva))}${sumRow("Delivery charge قيمة الشحن","")}${sumRow("Discount حسم على الفاتورة","")}${sumRow("Total Price السعر الكامل","<b>"+m2(c.trTotal)+"</b>")}
   ${poFoot()}</table></div>`;
   return `<div class="pf-wrap"><table class="pf" dir="rtl">${poHead("po",c.d)}
-  ${(n=>c.lines.map((l,i)=>l.q?`<tr><td>${++n}</td><td colspan="2" class="pf-desc">${esc(POF.desc[i]).replace(/\n/g,"<br>")}</td><td dir="ltr">${l.q||""}</td><td>${esc(POF.unit[i])}</td><td>USD</td><td dir="ltr">${POF.price[i]}</td><td dir="ltr">${m2(l.t)}</td><td></td></tr>`:"").join(""))(0)}
+  ${(n=>c.lines.map((l,i)=>l.q?`<tr><td>${++n}</td><td colspan="2" class="pf-desc">${esc(POF.desc[i]).replace(/\n/g,"<br>")}</td><td dir="ltr">${l.q||""}${l.src==="w"?' <small title="weighed">⚖</small>':l.src==="r"?' <small title="range: pieces ÷ pieces per kg">≈</small>':""}</td><td>${esc(POF.unit[i])}</td><td>USD</td><td dir="ltr">${POF.price[i]}</td><td dir="ltr">${m2(l.t)}</td><td></td></tr>`:"").join(""))(0)}
   ${sumRow("Subtotal المجموع",m2(c.sub))}${sumRow("Sales tax / TVA ضريبة المبيعات",m2(c.tva))}${sumRow("Delivery charge قيمة الشحن","")}${sumRow("Discount حسم على الفاتورة",m2(c.disc))}${sumRow("Total Price السعر الكامل","<b>"+m2(c.total)+"</b>")}
   ${poFoot()}</table></div>`}
 function renderPOAny(kind){const tr=kind==="tr";
@@ -781,7 +789,7 @@ function renderPOAny(kind){const tr=kind==="tr";
   ${!tr&&c.miss.length?`<p class="warn-t">⚠ ناقص حبات بالكيلو لـ: ${esc(c.miss.join(", "))}</p>`:""}${!tr&&c.extra.length?`<p class="warn-t">⚠ أصناف مش موجودة بفورم الـPO: ${esc(c.extra.map(k=>INAME[k]||k).join(", "))}</p>`:""}
   ${tr?"":poRetBox(S.day)}
   ${poFormHTML(c,kind)}
-  ${tr?"":`<details class="card"><summary><small>كيف انحسبت الكميات</small></summary><small dir="ltr">${c.lines.filter(l=>l.note).map(l=>esc(l.name)+": "+esc(l.note)).join("<br>")||"—"}</small></details>`}`}
+  ${tr?"":`${c.lines.some(l=>l.src)?`<p class="status-line">Fruits and vegetables: ⚖ = weighed (Received kg − Returned kg, Weights page) · ≈ = range (pieces ÷ pieces per kg, used when Received kg is empty).</p>`:""}<details class="card"><summary><small>كيف انحسبت الكميات</small></summary><small dir="ltr">${c.lines.filter(l=>l.note).map(l=>esc(l.name)+": "+esc(l.note)).join("<br>")||"—"}</small></details>`}`}
 function renderPO(){return renderPOAny("po")}
 function poRetBox(d){const kg=Object.assign({},PPK0,S.po.ppk||{}),R=poRows(d).map(r=>[r,retOf(d,r)]).filter(x=>x[1]),sk=skipRows(d);
   if(!R.length&&!sk.length)return "";
@@ -795,8 +803,8 @@ function poRetBox(d){const kg=Object.assign({},PPK0,S.po.ppk||{}),R=poRows(d).ma
   ${sk.length?`<p class="status-line">🚫 Not in this PO (not delivered): ${esc(sk.map(r=>nm(r.id)+" "+((r.am||0)+(r.pm||0))+" snacks"+(rec(d,r.id).skipNote?" – "+rec(d,r.id).skipNote:"")).join(" · "))}</p>`:""}</section>`}
 function renderTR(){return renderPOAny("tr")}
 function pomCalc(mon,from,to){const t=todayISO(),days=sortedDays().filter(d=>d>=PO_FROM&&d.slice(0,7)===mon&&d<=t&&(!from||+d.slice(8)>=from)&&(!to||+d.slice(8)<=to)&&dayRows(d).length);
-  const L=PO_LINES.map(([code,name,u,price],i)=>({i,code,u,price,q:0,pcs:0}));let parcels=0,miss=new Set();const per=[];
-  days.forEach(d=>{const c=poCalc(d);c.lines.forEach((l,i)=>{L[i].q+=l.q||0;if(l.u==="kg")L[i].pcs+=c.tot[l.code]||0;else if(l.u==="kgfv")L[i].pcs+=FV.reduce((a,k)=>a+(c.tot[k]||0),0)});c.miss.forEach(m=>miss.add(m));parcels+=c.parcels;per.push({d,parcels:c.parcels,total:c.total,tr:c.trTotal})});
+  const L=PO_LINES.map(([code,name,u,price],i)=>({i,code,u,price,q:0,pcs:0,w:0,r:0}));let parcels=0,miss=new Set();const per=[];
+  days.forEach(d=>{const c=poCalc(d);c.lines.forEach((l,i)=>{L[i].q+=l.q||0;if(l.src==="w")L[i].w++;else if(l.src==="r")L[i].r++;if(l.u==="kg")L[i].pcs+=c.tot[l.code]||0;else if(l.u==="kgfv")L[i].pcs+=FV.reduce((a,k)=>a+(c.tot[k]||0),0)});c.miss.forEach(m=>miss.add(m));parcels+=c.parcels;per.push({d,parcels:c.parcels,total:c.total,tr:c.trTotal})});
   L.forEach(l=>{l.q=Math.round(l.q*100)/100;l.cost=l.q*l.price;l.tva=l.i>=9?l.cost*TVA:0;l.after=l.cost+l.tva});
   const sub=L.reduce((a,l)=>a+l.cost,0),tva=L.reduce((a,l)=>a+l.tva,0),disc=(sub+tva)*DISC,total=sub+tva-disc,tr=parcels*TRANS_PRICE,trTva=tr*TVA;
   return {mon,days,L,parcels,sub,tva,disc,total,tr,trTva,trTotal:tr+trTva,per,miss:[...miss]}}
@@ -806,7 +814,7 @@ function pomBlock(title,c,main){const $m=x=>"$"+money(x),f=n=>Number(n||0).toLoc
   if(!c.days.length)return `<section class="card"><h3 style="margin:0">${esc(title)}</h3><p class="status-line">No delivery days in this period yet.</p></section>`;
   return `<section class="card" style="${main?"border:2px solid var(--ok)":""}"><h3 style="margin:0 0 4px">${esc(title)}</h3><p class="status-line" style="margin:0 0 8px">${c.days.length} delivery days · ${esc(dShort(c.days[0]))} → ${esc(dShort(c.days[c.days.length-1]))} · ${f(c.parcels)} snacks</p>
   <div style="overflow-x:auto"><table class="sumt" style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left">Item</th><th>Unit</th><th>Quantity</th><th>Unit price</th><th>Cost before TVA</th><th>TVA 11%</th><th>Cost after TVA</th></tr></thead><tbody>
-  ${rows.map(l=>`<tr><td>${esc(PO_LINES[l.i][1])}</td><td>${esc(POF.unit[l.i])}</td><td dir="ltr">${f(l.q)}</td><td dir="ltr">${POF.price[l.i]}</td><td dir="ltr">${$m(l.cost)}</td><td dir="ltr">${l.tva?$m(l.tva):"-"}</td><td dir="ltr"><b>${$m(l.after)}</b></td></tr>`).join("")}
+  ${rows.map(l=>`<tr><td>${esc(PO_LINES[l.i][1])}${l.w?` <small title="days weighed">⚖ ${l.w}d</small>`:""}${l.w&&l.r?` <small title="days by range">≈ ${l.r}d</small>`:""}</td><td>${esc(POF.unit[l.i])}</td><td dir="ltr">${f(l.q)}</td><td dir="ltr">${POF.price[l.i]}</td><td dir="ltr">${$m(l.cost)}</td><td dir="ltr">${l.tva?$m(l.tva):"-"}</td><td dir="ltr"><b>${$m(l.after)}</b></td></tr>`).join("")}
   <tr><td colspan="4"><b>Subtotal</b></td><td dir="ltr"><b>${$m(c.sub)}</b></td><td dir="ltr"><b>${$m(c.tva)}</b></td><td dir="ltr"><b>${$m(c.sub+c.tva)}</b></td></tr>
   <tr><td colspan="6">Discount (${DPCT}%)</td><td dir="ltr">- ${$m(c.disc)}</td></tr>
   <tr style="background:var(--ok-soft)"><td colspan="6"><b>Total Snack PO</b></td><td dir="ltr"><b>${$m(c.total)}</b></td></tr>
