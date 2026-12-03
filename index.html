@@ -660,7 +660,7 @@ function wtRows(d){
 /* The highlighted comment: where the actual weight (Received − Returned) differs from the supplier range (pieces ÷ pieces per kg). */
 function wtDiffNote(d){const rows=wtRows(d).filter(r=>r.dif);if(!rows.length)return "";const sg=x=>(x>0?"+":"")+x.toLocaleString("en");
   return `<div class="flag wt-diff">⚠ <b>Difference between the supplier range and the actual weight</b> received and sent to the schools (the PO uses the actual weight):<br>${rows.map(r=>`${esc(r.name)}: range ${r.exp.toLocaleString("en")} kg · actual ${r.net.toLocaleString("en")} kg · <b>${sg(r.dif)} kg</b>`).join("<br>")}</div>`}
-/* Weights table. From 1 Dec: Item, Pieces, Received, Returned, Supplier range kg, Actual kg → PO, Difference, Note (his order, 3 Dec). Before: unchanged. */
+/* Weights table. From 1 Dec: Item, Pieces, Received, Returned, Actual kg → PO, Supplier range kg, Difference, Note (his order, 3 Dec). Before: unchanged. */
 function wtTable(d,rows,tot,n){const man=d>=WT_MANUAL_FROM,f=x=>Number(x).toLocaleString("en");
   const C={
     pcs:["Pieces",r=>f(r.pcs),()=>f(tot("pcs"))],
@@ -669,7 +669,7 @@ function wtTable(d,rows,tot,n){const man=d>=WT_MANUAL_FROM,f=x=>Number(x).toLoca
     ret:["Returned to supplier kg",r=>r.man?`<input type="number" step="0.01" min="0" inputmode="decimal" data-wt="${d}|${r.k}" data-f="ret" value="${n(r.ret)}">`:n(r.ret)===""?"—":f(r.ret),()=>f(tot("ret")),man],
     net:["Actual kg → PO",r=>r.net!=null?`<b>${f(r.net)}</b>`:r.exp!=null?`<small title="No Received kg yet: the PO uses the range">≈ ${f(r.exp)}</small>`:"—",()=>f(r2(rows.reduce((a,r)=>a+(r.net!=null?r.net:r.exp||0),0)))],
     dif:["Difference vs range",r=>r.dif?`<b style="color:${r.dif<0?"var(--bad)":"var(--warn)"}">${(r.dif>0?"+":"")+f(r.dif)}</b>`:r.dif===0?"0":"—",()=>(x=>x?(x>0?"+":"")+f(x):"0")(r2(rows.reduce((a,r)=>a+(r.dif||0),0)))]};
-  const cols=man?["pcs","in","ret","exp","net","dif"]:["pcs","exp","in","ret"];
+  const cols=man?["pcs","in","ret","net","exp","dif"]:["pcs","exp","in","ret"];
   const td=(k,html)=>`<td${C[k][3]?"":' class="n"'}>${html}</td>`;
   return `<div class="tbl"><table class="wt-tbl${man?" wt-dec":""}"><thead><tr><th>Item</th>${cols.map(k=>`<th${C[k][3]?"":' class="n"'}>${C[k][0]}</th>`).join("")}<th>Note</th></tr></thead><tbody>
   ${rows.map(r=>`<tr><td><b>${esc(r.name)}</b></td>${cols.map(k=>td(k,C[k][1](r))).join("")}
