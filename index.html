@@ -92,7 +92,8 @@ select.st:disabled{opacity:1;cursor:default;-webkit-appearance:none;appearance:n
 .pf .pf-sum th{background:#F2F2F2;text-align:start}
 .pf .pf-sig td,.pf .pf-sig th{height:44px}
 .pf tr.zero td{color:#999}.po-day.sel{outline:2px solid var(--accent);outline-offset:-2px}.warn-t{color:var(--warn);font-weight:600}.tbl{overflow-x:auto;direction:ltr}.tbl td:nth-child(2){min-width:150px}.tbl table{width:100%;border-collapse:collapse;font-size:.85rem}.tbl th,.tbl td{border-bottom:1px solid var(--line);padding:5px 6px;text-align:left;vertical-align:top}.tbl tr.zero td{opacity:.45}.tbl tr.sum td{font-weight:700}
-.iss-tbl td{min-width:90px}.iss-tbl td:nth-child(4),.iss-tbl td:nth-child(5){min-width:220px}.iss-tbl textarea{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:6px;padding:6px;font:inherit;background:var(--card,#fff);color:inherit}.iss-tbl .thumbs img{width:48px;height:48px}
+.iss-tbl td{min-width:90px}.iss-main td{white-space:normal;overflow-wrap:break-word;min-width:0}.iss-main td:nth-child(1){white-space:nowrap}.iss-main th{white-space:normal}.iss-main td:nth-child(2){min-width:120px}.iss-main.iss-tbl td:nth-child(4){min-width:200px}.iss-main.iss-tbl td:nth-child(5){min-width:170px}.iss-main td:nth-child(7) .chip{display:block;margin:0 0 6px;white-space:nowrap}#view[data-tab="iss"] .ymsel,#view[data-tab="hyg"] .ymsel{display:flex;flex-wrap:wrap;gap:8px 14px;margin:6px 0}
+@media (max-width:760px){.iss-main{overflow-x:visible}.iss-main table,.iss-main tbody,.iss-main tr,.iss-main td{display:block;width:auto;min-width:0;max-width:none}.iss-main thead{display:none}.iss-main tr{border-bottom:2px solid var(--line);padding:6px 0}.iss-main td{border:0;padding:3px 8px}.iss-main.iss-tbl td{min-width:0;max-width:none}.iss-main td[data-l]:not([data-l=""])::before{content:attr(data-l);display:block;font-size:.75rem;color:var(--muted);font-weight:600}}.iss-tbl td:nth-child(4),.iss-tbl td:nth-child(5){min-width:220px}.iss-tbl textarea{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:6px;padding:6px;font:inherit;background:var(--card,#fff);color:inherit}.iss-tbl .thumbs img{width:48px;height:48px}
 .iss-box{margin:6px 0;padding:8px 10px;border-radius:8px;background:var(--wait-soft)}.iss-box b{display:block;font-size:.8rem;margin-bottom:2px}.iss-box.fix{background:var(--ok-soft)}.iss-box textarea{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:6px;padding:6px;font:inherit;background:var(--card,#fff);color:inherit}
 .wt-tbl input{width:100%;min-width:80px;box-sizing:border-box;padding:6px;border:1px solid var(--line);border-radius:6px;font:inherit;background:var(--card,#fff);color:inherit}.wt-tbl td.n{text-align:right}
 .scan-box{margin:8px 0}.vh{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;overflow:hidden;clip:rect(0 0 0 0)}.scan-lbl{cursor:pointer;display:inline-flex;align-items:center}.scan-lbl.busy{opacity:.5;pointer-events:none}.scan-msg{margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--wait-soft)}.scan-msg.ok{background:var(--ok-soft)}.scan-msg.warn{background:var(--bad-soft)}
@@ -477,6 +478,9 @@ function renderDrv(){
 
 /* ---------- ISSUES ---------- */
 function schoolOptions(sel){return `<option value="">All schools / not one school</option>`+Object.entries(S.schools).sort((a,b)=>(a[1].en||a[1].name).localeCompare(b[1].en||b[1].name)).map(([id,s])=>`<option value="${id}" ${id===sel?"selected":""}>${esc(s.en||s.name)} · ${esc(s.name)} (CERD ${esc(CERD[id]||id)})</option>`).join("")}
+/* Months that have issues, plus the current month. */
+function issMons(){return [...new Set(S.issues.map(i=>(i.date||"").slice(0,7)).filter(m=>/^\d{4}-\d{2}$/.test(m)).concat(todayISO().slice(0,7)))].sort()}
+function hygMons(){return [...new Set(Object.keys(S.hyg).map(d=>d.slice(0,7)).concat([todayISO().slice(0,7),(S.hygDay||todayISO()).slice(0,7)]))].sort()}
 function renderIss(){
   const open=S.issues.filter(i=>i.status!=="closed").length;
   let html=`<form class="f" id="issForm">
@@ -491,10 +495,14 @@ function renderIss(){
   </form>
   <div class="bar"><span class="status-line">${open} open · ${S.issues.length-open} closed</span><button class="btn ghost" id="xlsIss" type="button">Download Excel</button> <button class="btn ghost" id="docIss" type="button">Download Word (with photos)</button></div>`;
   if(!S.issues.length)html+=`<div class="empty">No issues logged yet. Log any problem above, with photos.</div>`;
-  if(S.issues.length){html+=`<div class="tbl iss-tbl"><table><thead><tr><th>Date</th><th>School</th><th>Type</th><th>Issue</th><th>Action taken / solution</th><th>Follow-up by</th><th>Status</th><th></th></tr></thead><tbody>`;
-  S.issues.slice().sort((a,b)=>(a.date||"").localeCompare(b.date||"")||String(a.at||"").localeCompare(String(b.at||""))).forEach(i=>{
+  const imons=issMons();if(!imons.includes(S.issMon))S.issMon=ymPick(imons,todayISO().slice(0,4))||imons[imons.length-1];
+  const ilist=S.issues.filter(i=>(i.date||"").slice(0,7)===S.issMon),iopen=ilist.filter(i=>i.status!=="closed").length;
+  if(S.issues.length)html+=`${ymBar(imons,S.issMon,"issmon")}<p class="status-line">${esc(monName(S.issMon))}: ${ilist.length} issues · ${iopen} open</p>`;
+  if(S.issues.length&&!ilist.length)html+=`<div class="empty">No issues in ${esc(monName(S.issMon))}.</div>`;
+  if(ilist.length){html+=`<div class="tbl iss-tbl iss-main"><table><thead><tr><th>Date</th><th>School</th><th>Type</th><th>Issue</th><th>Action taken / solution</th><th>Follow-up by</th><th>Status</th></tr></thead><tbody>`;
+  ilist.slice().sort((a,b)=>(a.date||"").localeCompare(b.date||"")||String(a.at||"").localeCompare(String(b.at||""))).forEach(i=>{
     const s=S.schools[i.school];
-    html+=`<tr><td>${esc(i.date)}</td><td>${esc(s?(s.en||s.name):"General")}${s?`<br><small>CERD ${esc(CERD[i.school]||i.school)}</small>`:""}</td><td>${esc(i.type)}</td><td>${esc(i.text)}${attachmentButton("issue",i._id,"Photos")}${!S.privateFiles&&(i.photos||[]).length?`<div class="thumbs">${i.photos.map(p=>`<a href="/_blob/${esc(p)}" target="_blank" rel="noopener"><img src="/_blob/${esc(p)}" alt="Issue photo"></a>`).join("")}</div>`:""}</td><td><textarea rows="2" data-fixiss="${i._id}" placeholder="Write what was done…">${esc(i.fix||"")}</textarea></td><td>${esc(i.owner)}</td><td><button class="chip" data-toggleiss="${i._id}" style="${i.status==="closed"?"background:var(--ok-soft);color:var(--ok)":"background:var(--bad-soft);color:var(--bad)"}" title="${i.status==="closed"?"Click to reopen":"Click to close"}">${i.status==="closed"?"Closed":"Open"}</button></td><td><button class="chip" data-editiss="${i._id}">✏️ Edit</button></td></tr>`;
+    html+=`<tr><td data-l="Date">${esc(i.date)}</td><td data-l="School">${esc(s?(s.en||s.name):"General")}${s?`<br><small>CERD ${esc(CERD[i.school]||i.school)}</small>`:""}</td><td data-l="Type">${esc(i.type)}</td><td data-l="Issue" class="iss-txt">${esc(i.text)}${attachmentButton("issue",i._id,"Photos")}${!S.privateFiles&&(i.photos||[]).length?`<div class="thumbs">${i.photos.map(p=>`<a href="/_blob/${esc(p)}" target="_blank" rel="noopener"><img src="/_blob/${esc(p)}" alt="Issue photo"></a>`).join("")}</div>`:""}</td><td data-l="Action taken"><textarea rows="2" data-fixiss="${i._id}" placeholder="Write what was done…">${esc(i.fix||"")}</textarea></td><td data-l="Follow-up by">${esc(i.owner)}</td><td data-l="Status"><button class="chip" data-toggleiss="${i._id}" style="${i.status==="closed"?"background:var(--ok-soft);color:var(--ok)":"background:var(--bad-soft);color:var(--bad)"}" title="${i.status==="closed"?"Click to reopen":"Click to close"}">${i.status==="closed"?"Closed":"Open"}</button><button class="chip" data-editiss="${i._id}">✏️ Edit</button></td></tr>`;
   });html+=`</tbody></table></div>`}
   return html;
 }
@@ -1209,12 +1217,13 @@ const hyDay=d=>new Date(d+"T12:00:00").toLocaleDateString("en-GB",{weekday:"shor
 function renderHyg(){
   if(!S.ready.hygiene)return `<div class="empty">Loading…</div>`;
   const t=todayISO();if(!S.hygDay)S.hygDay=t;
-  const d=S.hygDay,x=hyDoc(d),a=x.a||{},c=x.c||{},k=hyCount(x),days=Object.keys(S.hyg).sort().reverse().slice(0,12);
+  const d=S.hygDay,x=hyDoc(d),a=x.a||{},c=x.c||{},k=hyCount(x),hm=d.slice(0,7),days=Object.keys(S.hyg).filter(x2=>x2.slice(0,7)===hm).sort().reverse();
   return `<section class="card"><h3>Warehouse Hygiene &amp; Food Safety Checklist</h3>
   <p class="status-line">One checklist per day. Tap <b>Yes</b>, <b>No</b> or <b>N/A</b> for each point. Every tap is saved right away, so it can be filled from the phone.</p>
   <div class="hy-head"><label class="fl">Date<input type="date" id="hy_date" value="${d}"></label>
   <label class="fl">Warehouse<input id="hy_wh" value="${esc(x.warehouse||"")}" autocomplete="off"></label>
   <label class="fl wide">Inspector<input id="hy_insp" value="${esc(x.inspector||"")}" placeholder="Name" autocomplete="name"></label></div>
+  ${ymBar(hygMons(),hm,"hygmon")}
   ${days.length||d!==t?`<div class="bar" role="group" aria-label="Saved days">${d!==t&&!S.hyg[t]?`<button class="chip" type="button" data-hyday="${t}" aria-pressed="false">Today</button>`:""}${days.map(x2=>{const q=hyCount(S.hyg[x2]);return `<button class="chip" type="button" data-hyday="${x2}" aria-pressed="${x2===d}">${x2===t?"Today":esc(hyDay(x2))} <small>${q.left?(HY_ALL.length-q.left)+"/"+HY_ALL.length:"✓"}${q.no?" · "+q.no+" No":""}</small></button>`}).join("")}</div>`:""}
   </section>
   <div class="stats"><div class="stat ok"><b>${k.yes}</b><span>Yes</span></div><div class="stat bad"><b>${k.no}</b><span>No</span></div><div class="stat"><b>${k.na}</b><span>N/A</span></div><div class="stat${k.left?" warn":" ok"}"><b>${k.left}</b><span>Not answered</span></div></div>
@@ -1534,8 +1543,10 @@ document.getElementById("tabs").addEventListener("click",e=>{const b=e.target.cl
 document.addEventListener("focusout",e=>{if(hyField(e.target)!==undefined){clearTimeout(hyT);hyCommit(e.target)}});
 document.addEventListener("change",e=>{
   {const t=e.target,mo=a=>[...new Set(sortedDays().filter(d=>a!=="data-pommon"||d>=PO_FROM).map(d=>d.slice(0,7)))];
-    const setM=(a,m)=>{if(!m)return;if(a==="data-pommon")S.pomMon=m;else if(a==="data-repmon")S.repMon=m;else S.day=pickIn(sortedDays().filter(d=>d.slice(0,7)===m))};
-    if(t.dataset&&t.dataset.ysel){setM(t.dataset.ysel,ymPick(mo(t.dataset.ysel),t.value));render();return}
+    const setM=(a,m)=>{if(!m)return;if(a==="data-pommon")S.pomMon=m;else if(a==="data-repmon")S.repMon=m;else if(a==="issmon")S.issMon=m;
+      else if(a==="hygmon"){const t2=todayISO(),ds=Object.keys(S.hyg).filter(x=>x.slice(0,7)===m).sort();S.hygDay=t2.slice(0,7)===m?t2:ds[ds.length-1]||m+"-01"}
+      else S.day=pickIn(sortedDays().filter(d=>d.slice(0,7)===m))};
+    if(t.dataset&&t.dataset.ysel){const a=t.dataset.ysel;setM(a,ymPick(a==="issmon"?issMons():a==="hygmon"?hygMons():mo(a),t.value));render();return}
     if(t.dataset&&t.dataset.msel){setM(t.dataset.msel,t.value);render();return}
     if(t.dataset&&t.dataset.wsel){const m=S.day.slice(0,7);S.day=pickIn(sortedDays().filter(d=>d.slice(0,7)===m&&wkStart(d)===t.value));render();return}}
   if(e.target.id==="hy_date"){if(e.target.value){S.hygDay=e.target.value;render()}return}
