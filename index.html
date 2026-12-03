@@ -95,7 +95,7 @@ select.st:disabled{opacity:1;cursor:default;-webkit-appearance:none;appearance:n
 .iss-tbl td{min-width:90px}.iss-main td{white-space:normal;overflow-wrap:break-word;min-width:0}.iss-main td:nth-child(1){white-space:nowrap}.iss-main th{white-space:normal}.iss-main td:nth-child(2){min-width:120px}.iss-main.iss-tbl td:nth-child(4){min-width:200px}.iss-main.iss-tbl td:nth-child(5){min-width:170px}.iss-main td:nth-child(7) .chip{display:block;margin:0 0 6px;white-space:nowrap}#view[data-tab="iss"] .ymsel,#view[data-tab="hyg"] .ymsel{display:flex;flex-wrap:wrap;gap:8px 14px;margin:6px 0}
 @media (max-width:760px){.iss-main{overflow-x:visible}.iss-main table,.iss-main tbody,.iss-main tr,.iss-main td{display:block;width:auto;min-width:0;max-width:none}.iss-main thead{display:none}.iss-main tr{border-bottom:2px solid var(--line);padding:6px 0}.iss-main td{border:0;padding:3px 8px}.iss-main.iss-tbl td{min-width:0;max-width:none}.iss-main td[data-l]:not([data-l=""])::before{content:attr(data-l);display:block;font-size:.75rem;color:var(--muted);font-weight:600}}.iss-tbl td:nth-child(4),.iss-tbl td:nth-child(5){min-width:220px}.iss-tbl textarea{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:6px;padding:6px;font:inherit;background:var(--card,#fff);color:inherit}.iss-tbl .thumbs img{width:48px;height:48px}
 .iss-box{margin:6px 0;padding:8px 10px;border-radius:8px;background:var(--wait-soft)}.iss-box b{display:block;font-size:.8rem;margin-bottom:2px}.iss-box.fix{background:var(--ok-soft)}.iss-box textarea{width:100%;box-sizing:border-box;border:1px solid var(--line);border-radius:6px;padding:6px;font:inherit;background:var(--card,#fff);color:inherit}
-.wt-tbl input{width:100%;min-width:80px;box-sizing:border-box;padding:6px;border:1px solid var(--line);border-radius:6px;font:inherit;background:var(--card,#fff);color:inherit}.wt-tbl td.n{text-align:right}
+.wt-tbl input{width:100%;min-width:80px;box-sizing:border-box;padding:6px;border:1px solid var(--line);border-radius:6px;font:inherit;background:var(--card,#fff);color:inherit}.wt-tbl td.n{text-align:right}.wt-diff{margin:10px 0;line-height:1.6}.wt-tbl th{white-space:normal}.wt-tbl input{min-width:64px}
 .scan-box{margin:8px 0}.vh{position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;overflow:hidden;clip:rect(0 0 0 0)}.scan-lbl{cursor:pointer;display:inline-flex;align-items:center}.scan-lbl.busy{opacity:.5;pointer-events:none}.scan-msg{margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--wait-soft)}.scan-msg.ok{background:var(--ok-soft)}.scan-msg.warn{background:var(--bad-soft)}
 .wbt-bar .chip[aria-pressed="true"]{background:var(--bad);color:#fff;border-color:var(--bad)}
 #view.searching .wb-top{display:none}
@@ -655,7 +655,11 @@ function wtRows(d){
     const pcs=c.tot[k],exp=kg[k]>0?r2(pcs/kg[k]):null;
     const rin=w.in??"",man=d>=WT_MANUAL_FROM;let bad="",ret=man?(w.ret??""):"",short=0;
     if(rin!==""&&exp!=null){const df=r2(Number(rin)-exp);if(!man)ret=df>0?df:0;short=(df<0&&-df>Math.max(exp*0.03,1))?r2(-df):0}
-    return {k,name:INAME[k]||k,pcs,exp,in:rin,bad,ret,man,short,note:w.note||""}})}
+    const pw=poWeighed(d,k),net=pw?pw.q:null,dif=net!=null&&exp!=null?r2(net-exp):null;
+    return {k,name:INAME[k]||k,pcs,exp,in:rin,bad,ret,man,short,note:w.note||"",net,dif}})}
+/* The highlighted comment: where the actual weight (Received − Returned) differs from the supplier range (pieces ÷ pieces per kg). */
+function wtDiffNote(d){const rows=wtRows(d).filter(r=>r.dif);if(!rows.length)return "";const sg=x=>(x>0?"+":"")+x.toLocaleString("en");
+  return `<div class="flag wt-diff">⚠ <b>Difference between the supplier range and the actual weight</b> received and sent to the schools (the PO uses the actual weight):<br>${rows.map(r=>`${esc(r.name)}: range ${r.exp.toLocaleString("en")} kg · actual ${r.net.toLocaleString("en")} kg · <b>${sg(r.dif)} kg</b>`).join("<br>")}</div>`}
 function renderWt(){
   const days=sortedDays().filter(d=>d>=PO_FROM);
   if(!S.ready.days)return `<div class="empty">Loading…</div>`;
@@ -667,13 +671,14 @@ function renderWt(){
   <section class="card"><h3>F&amp;V weight form · ${esc(dayName(d))}</h3>
   <p class="status-line">${d>=WT_MANUAL_FROM?"Fill <b>Received kg</b> and <b>Returned to supplier kg</b> by hand.":"Fill <b>Received kg</b> only. If Received is more than Waybill kg, the difference goes to Returned to supplier automatically (days before 1 December)."} Pieces come from the Waybill Tracker (re-read every day, old days too). Waybill kg = pieces ÷ pieces per kg. A small gap under the Waybill kg (up to 3%) is normal, because Waybill kg is an estimate from pieces. Print the form every day and attach it to the PO.</p>
   ${S.days[d]&&S.days[d].src==="order"?`<div class="flag">⚠ Waybill Tracker for this day is not filled yet. Pieces shown are from the ORDER for now; they change to the tracker numbers automatically.</div>`:`<p class="status-line">Pieces source: Waybill Tracker${S.days[d]&&S.days[d].trkAt?` · last read ${esc(String(S.days[d].trkAt).slice(0,16).replace("T"," "))}`:""}</p>`}
-  ${rows.length?`<div class="tbl"><table class="wt-tbl"><thead><tr><th>Item</th><th>Pieces</th><th>Waybill kg</th><th>Received kg</th><th>Returned to supplier kg</th><th>Note</th></tr></thead><tbody>
+  ${rows.length?`<div class="tbl"><table class="wt-tbl"><thead><tr><th>Item</th><th>Pieces</th><th>Waybill kg</th><th>Received kg</th><th>Returned to supplier kg</th>${d>=WT_MANUAL_FROM?"<th>Actual kg → PO</th><th>Difference vs range</th>":""}<th>Note</th></tr></thead><tbody>
   ${rows.map(r=>`<tr><td><b>${esc(r.name)}</b></td><td class="n">${r.pcs.toLocaleString("en")}</td><td class="n">${r.exp==null?`<small class="warn-t">no pcs/kg</small>`:r.exp.toLocaleString("en")}</td>
   <td><input type="number" step="0.01" min="0" inputmode="decimal" data-wt="${d}|${r.k}" data-f="in" value="${n(r.in)}">${r.short?`<small style="color:var(--bad);font-weight:600">Short ${r.short.toLocaleString("en")} kg</small>`:""}</td>
   <td${r.man?"":' class="n"'}>${r.man?`<input type="number" step="0.01" min="0" inputmode="decimal" data-wt="${d}|${r.k}" data-f="ret" value="${n(r.ret)}">`:n(r.ret)===""?"—":r.ret.toLocaleString("en")}</td>
+  ${r.man?`<td class="n">${r.net!=null?`<b>${r.net.toLocaleString("en")}</b>`:r.exp!=null?`<small title="No Received kg yet: the PO uses the range">≈ ${r.exp.toLocaleString("en")}</small>`:"—"}</td><td class="n">${r.dif?`<b style="color:${r.dif<0?"var(--bad)":"var(--warn)"}">${(r.dif>0?"+":"")+r.dif.toLocaleString("en")}</b>`:r.dif===0?"0":"—"}</td>`:""}
   <td><input data-wt="${d}|${r.k}" data-f="note" value="${esc(r.note)}" placeholder="reason"></td></tr>`).join("")}
-  <tr class="sum"><td>Total</td><td class="n">${tot("pcs").toLocaleString("en")}</td><td class="n">${tot("exp").toLocaleString("en")}</td><td class="n">${tot("in").toLocaleString("en")}</td><td class="n">${tot("ret").toLocaleString("en")}</td><td></td></tr>
-  </tbody></table></div>`:`<div class="empty">No fruits or vegetables on this day.</div>`}
+  <tr class="sum"><td>Total</td><td class="n">${tot("pcs").toLocaleString("en")}</td><td class="n">${tot("exp").toLocaleString("en")}</td><td class="n">${tot("in").toLocaleString("en")}</td><td class="n">${tot("ret").toLocaleString("en")}</td>${d>=WT_MANUAL_FROM?`<td class="n">${r2(rows.reduce((a,r)=>a+(r.net!=null?r.net:r.exp||0),0)).toLocaleString("en")}</td><td class="n">${(x=>x?(x>0?"+":"")+x.toLocaleString("en"):"0")(r2(rows.reduce((a,r)=>a+(r.dif||0),0)))}</td>`:""}<td></td></tr>
+  </tbody></table></div>${d>=WT_MANUAL_FROM?wtDiffNote(d):""}`:`<div class="empty">No fruits or vegetables on this day.</div>`}
   <div class="bar"><button class="btn" id="wtPrint" type="button" data-d="${d}">🖨 Print form (Word)</button><button class="btn ghost" id="xlsWtDay" type="button" data-d="${d}">Download Excel (this day)</button><button class="btn ghost" id="xlsWt" type="button">Download Excel (all days)</button></div>
   </section>`}
 async function saveWt(d,k,f,v){
@@ -801,7 +806,7 @@ function renderPOAny(kind){const tr=kind==="tr";
   <section class="group"><div class="ghead"><h3>📁 ${esc(monName(mon))} › Week ${wn}</h3><span class="meta">${inWk.length} أيام · ملف لكل نهار</span></div>
   ${inWk.map(d=>{const x=poCalc(d);return `<div class="row po-day${d===S.day?" sel":""}"><div class="nm"><b>${esc(dayName(d))}</b><small dir="ltr" style="text-align:right">${x.parcels} parcels · $${money(tr?x.trTotal:x.total)}${!tr&&x.miss.length?` · <span class="warn-t">kg missing</span>`:""}</small></div><div class="pills"><button class="chip" data-day="${d}">شوف</button><button class="chip" data-podl="${d}" data-kind="${kind}">⬇ Excel</button></div></div>`}).join("")}</section>
   ${!tr&&c.miss.length?`<p class="warn-t">⚠ ناقص حبات بالكيلو لـ: ${esc(c.miss.join(", "))}</p>`:""}${!tr&&c.extra.length?`<p class="warn-t">⚠ أصناف مش موجودة بفورم الـPO: ${esc(c.extra.map(k=>INAME[k]||k).join(", "))}</p>`:""}
-  ${tr?"":poRetBox(S.day)}
+  ${tr?"":poRetBox(S.day)}${tr||S.day<WT_MANUAL_FROM?"":wtDiffNote(S.day)}
   ${poFormHTML(c,kind)}
   ${tr?"":`${c.lines.some(l=>l.src)?`<p class="status-line">Fruits and vegetables: ⚖ = weighed (Received kg − Returned kg, Weights page) · ≈ = range (pieces ÷ pieces per kg, used when Received kg is empty).</p>`:""}<details class="card"><summary><small>كيف انحسبت الكميات</small></summary><small dir="ltr">${c.lines.filter(l=>l.note).map(l=>esc(l.name)+": "+esc(l.note)).join("<br>")||"—"}</small></details>`}`}
 function renderPO(){return renderPOAny("po")}
