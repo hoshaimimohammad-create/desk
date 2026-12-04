@@ -395,6 +395,10 @@
         mountOrderExcel(account, client);
       }
       account.append(settings, panel);
+    } else if (role === "waybill_writer" && (!pages || pages.wb === "edit")) {
+      // Waybill Editors with Edit on Waybills can upload the order Excel too.
+      const { mountOrderExcel } = await import("./order-excel.js");
+      mountOrderExcel(account, client);
     }
     const { createWaybillScanner } = await import("./waybill-scanner.js");
     watchRole(client, view, role, pages);
