@@ -1325,7 +1325,7 @@ function repData(m,pi){
   const it={},ai={},sch=new Set(),daily=[];let T={am:0,pm:0,alg:0,tS:0,tN:0};const notRec=[];
   days.forEach(d=>{let am=0,pm=0,alg=0,nS=0,nN=0,tS=0,tN=0;const nr=[];
     dayRows(d).map(r0=>rcvRow(d,r0)).forEach(r=>{const s=S.schools[r.id],q=(r.am||0)+(r.pm||0);sch.add(r.id);am+=r.am||0;pm+=r.pm||0;alg+=r.alg||0;if(s.type==="snack"){nS++;tS+=q}else{nN++;tN+=q}
-      const x=rec(d,r.id);if(x.cancel){nr.push(repNm(r.id));notRec.push([d,repNm(r.id),s.type==="snack"?"Snack":"Nearby",retOf(d,poR(d,r))?.tot||q,x.cancelNote||""])}
+      const x=rec(d,r.id);if(x.cancel)nr.push(repNm(r.id));
       Object.entries(r.it||{}).forEach(([k,v])=>it[k]=(it[k]||0)+v);Object.entries(r.ai||{}).forEach(([k,v])=>ai[k]=(ai[k]||0)+v)});
     T.am+=am;T.pm+=pm;T.alg+=alg;T.tS+=tS;T.tN+=tN;
     daily.push([repD(d),nS+nN,nS,nN,am,pm,am+pm-alg,alg,am+pm,S.days[d]?.src==="order"?"Order file (tracker not filled yet)":nr.length?"Not received: "+nr.join(", "):""])});
@@ -1361,8 +1361,17 @@ function repData(m,pi){
     rows:[["Handwritten waybill (all schools)","paper"],["Scan waybill paper (snack schools)","qp"],["QR scan on SMeTS (snack schools)","qr"],["Allergy waybill paper","ap"],["Allergy QR scan on SMeTS","aq"]].map(([l,k])=>[l,req[k],st[k][0],st[k][1],st[k][2],pc(st[k][0],req[k])])});
   R.secs.push({k:"wbout",title:"Outstanding documents by school",intro:out.length?"Every delivery that still has a document pending or missing.":"No outstanding documents ✓",
     cols:[["Date",12],["School",34],["Type",8],["Area Monitor",17],["Outstanding",29]],rows:out});
-  R.secs.push({k:"nr",title:"Not delivered / returns",intro:notRec.length?"Deliveries that did not reach the school. They stay counted in the PO with a return note.":"All deliveries were received ✓",
-    cols:[["Date",12],["School",30],["Type",9],["Snacks",9,1],["Note",40]],rows:notRec});
+  /* Every delivery problem of the period: not delivered (skip), not received (cancel), part returned (ret), lost after delivery (lost, not deducted). */
+  days.forEach(d=>(S.days[d]?.rows||[]).filter(r=>S.schools[r.id]).forEach(r=>{const x=rec(d,r.id),nm=repNm(r.id),ty=S.schools[r.id].type==="snack"?"Snack":"Nearby",p=poR(d,r),o=retOf(d,p);
+    if(x.skip)notRec.push([d,nm,ty,(r.am||0)+(r.pm||0),"Not delivered: removed from the PO",x.skipNote||""]);
+    else if(x.cancel)notRec.push([d,nm,ty,o?o.tot:(p.am||0)+(p.pm||0),"Not received: all returned, kept in the PO, deducted in the GRN and SCN",x.cancelNote||""]);
+    else if(o)notRec.push([d,nm,ty,o.n,"Returned "+o.n+" of "+o.tot+": kept in the PO, deducted in the GRN and SCN",x.retNote||""]);
+    if(+x.lost>0)notRec.push([d,nm,ty,+x.lost,"Lost after delivery: NOT deducted from the supplier",x.lostNote||""])}));
+  const none=notRec.filter(x=>/^Not (delivered|received):/.test(x[4]));
+  R.secs.push({k:"none",title:"Schools that received nothing",intro:none.length?none.length+" deliveries did not reach the school at all · "+none.reduce((t,x)=>t+(+x[3]||0),0).toLocaleString("en-US")+" snacks":"Every school received its delivery ✓",
+    cols:[["Date",11],["School",28],["Type",8],["Snacks",8,1],["What happened",26],["Reason",30]],rows:none});
+  R.secs.push({k:"nr",title:"Not delivered / returns",intro:notRec.length?notRec.length+" cases · "+notRec.reduce((t,x)=>t+(+x[3]||0),0).toLocaleString("en-US")+" snacks":"All deliveries were received ✓",
+    cols:[["Date",11],["School",28],["Type",8],["Snacks",8,1],["What happened",26],["Reason",30]],rows:notRec});
   // issues
   const iss=S.issues.filter(i=>inR(i.date)).sort((x,y)=>(x.date||"").localeCompare(y.date||"")||String(x.at||"").localeCompare(String(y.at||"")));R.iss=iss;
   const ty={};iss.forEach(i=>ty[i.type||"Other"]=(ty[i.type||"Other"]||0)+1);
@@ -1397,6 +1406,12 @@ function repData(m,pi){
   const hol=sortedDays().filter(d=>inR(d)&&S.days[d].holiday);if(hol.length)gaps.unshift("Holidays (no delivery): "+hol.map(d=>repD(d)+" – "+S.days[d].holiday).join(", "));
   R.gaps=gaps;
   R.kpi=[["Delivery days",days.length],["Schools served",R.T.sch+"  ("+R.T.nS+" snack · "+R.T.nN+" nearby)"],["Snacks distributed",repF(tot)],["Main / Allergy",repF(tot-T.alg)+" / "+repF(T.alg)],["Snack PO",C.days.length?"$"+money(C.total):"-"],["Transportation PO",C.days.length?"$"+money(C.trTotal):"-"],["Total cost",C.days.length?"$"+money(C.total+C.trTotal):"-"],["Handwritten waybills received",pc(st.paper[0],req.paper)],["QR scans done",pc(st.qr[0]+st.aq[0],req.qr+req.aq)],["Issues logged",iss.length+" ("+iss.filter(i=>i.status!=="closed").length+" open)"],["QC reports",qcs.length+" ("+qr.length+" items)"],["Hygiene checklists",hd.length+" days"]];
+  /* Senior Officer copy (his ask, 7 Dec): snacks numbers + issues for the narrative report. No money, no waybills/scans, no drivers. */
+  if(S.repLite){R.lite=true;const keep=["daily","items","none","nr","iss","qc"];R.secs=R.secs.filter(x=>keep.includes(x.k));
+    const plain=t=>String(t).replace(/: removed from the PO$/,"").replace(/: all returned, kept in the PO, deducted in the GRN and SCN$/," (all returned)").replace(/: kept in the PO, deducted in the GRN and SCN$/,"").replace(/: NOT deducted from the supplier$/,"");
+    R.secs.forEach(x=>{if(x.k==="none"||x.k==="nr")x.rows=x.rows.map(r=>{const c=r.slice();c[4]=plain(c[4]);return c})});
+    const it=R.secs.find(x=>x.k==="items");if(it)it.intro="Pieces per item. Estimated kg for fruits and vegetables = pieces ÷ pieces per kg.";
+    R.kpi=R.kpi.filter(([l])=>!["Snack PO","Transportation PO","Total cost","Handwritten waybills received","QR scans done"].includes(l));R.gaps=R.gaps.filter(g=>/^Holidays/.test(g));R.kpi=R.kpi.filter(([l])=>l!=="Hygiene checklists")}
   return R}
 function renderRep(){
   if(!S.ready.days||!S.ready.schools)return `<div class="empty">Loading…</div>`;
@@ -1407,6 +1422,7 @@ function renderRep(){
   return `<section class="card"><h3 style="margin:0 0 6px">📑 Month Report</h3><p class="status-line" style="margin:0 0 8px">One report with everything for the period: distribution, items, PO and transport costs, waybills and scans, not delivered, issues with photos, QC, weights, hygiene, drivers, and data gaps. Days until today only.</p>
   ${ymBar(mons,S.repMon,"data-repmon")}
   <div class="bar">${repParts(S.repMon).map(([t],i)=>`<button class="chip" type="button" data-reppart="${i}" aria-pressed="${i===S.repPart}">${esc(t)}</button>`).join("")}</div>
+  <div class="bar"><button class="chip" type="button" data-replite="0" aria-pressed="${!S.repLite}">Full report</button><button class="chip" type="button" data-replite="1" aria-pressed="${!!S.repLite}">Senior Officer copy (snacks + issues, no costs)</button></div>
   <div class="bar"><button class="btn" type="button" id="repWord">⬇ Report (Word)</button><button class="btn ghost" type="button" id="repXls">⬇ All data (Excel)</button></div></section>
   ${R.days.length?`<div class="stats">${R.kpi.map(([l,v])=>`<div class="stat"><b style="font-size:1.05rem">${esc(String(v))}</b><span>${esc(l)}</span></div>`).join("")}</div>
   <section class="card"><h3 style="margin:0 0 6px">What is in the report</h3><ol style="margin:0;padding-left:20px;line-height:1.7">${["Summary and key figures",...R.secs.map(s=>s.title+(s.rows?` <small style="color:var(--muted)">(${s.rows.length} rows)</small>`:"")),"Photos of the issues","Data gaps and notes","Sign-off"].map(x=>`<li>${x}</li>`).join("")}</ol></section>
@@ -1436,7 +1452,7 @@ async function repWord(btn){
     const kids=[];
     // cover
     kids.push(new D.Table({width:{size:TW,type:D.WidthType.DXA},columnWidths:[3200,7266],borders:NOB,rows:[new D.TableRow({children:[cell(logo?[new D.Paragraph({children:[logo]})]:"HAND",3200,{nob:true}),cell([new D.Paragraph({alignment:D.AlignmentType.RIGHT,children:[run("WFP School Snacks Programme",{bold:true,size:20,color:NAVY})]}),new D.Paragraph({alignment:D.AlignmentType.RIGHT,children:[run("Taanayel Warehouse · Bekaa",{size:18,color:GR})]})],7266,{nob:true})]})]}));
-    kids.push(new D.Table({width:{size:TW,type:D.WidthType.DXA},columnWidths:[TW],borders:NOB,rows:[new D.TableRow({children:[cell([new D.Paragraph({spacing:{before:120},children:[run("Monthly Warehouse Operations Report",{bold:true,size:40,color:"FFFFFF"})]}),new D.Paragraph({spacing:{after:120},children:[run(monName(R.m)+"  ·  "+R.ptitle.replace(/ · .*/,"")+"  ·  "+per,{size:22,color:"FFFFFF"})]})],TW,{fill:NAVY,nob:true})]})]}));
+    kids.push(new D.Table({width:{size:TW,type:D.WidthType.DXA},columnWidths:[TW],borders:NOB,rows:[new D.TableRow({children:[cell([new D.Paragraph({spacing:{before:120},children:[run(R.lite?"Monthly Snacks Distribution Report":"Monthly Warehouse Operations Report",{bold:true,size:40,color:"FFFFFF"})]}),new D.Paragraph({spacing:{after:120},children:[run(monName(R.m)+"  ·  "+R.ptitle.replace(/ · .*/,"")+"  ·  "+per,{size:22,color:"FFFFFF"})]})],TW,{fill:NAVY,nob:true})]})]}));
     const info=[["Organization","HAND – Humanitarian Action for Development"],["Programme","WFP School Snacks Programme (school feeding – snacks)"],["Warehouse","Taanayel"],["Reporting period",R.ptitle+" ("+per+")"],["Delivery days",String(R.days.length)],["Prepared by",(TD.WAREHOUSE_NAME?TD.WAREHOUSE_NAME+" – ":"")+"Warehouse / QA"],["Report date",new Date().toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"})]];
     kids.push(para("",{},{spacing:{after:60}}),new D.Table({width:{size:TW,type:D.WidthType.DXA},columnWidths:[3000,7466],borders:{top:B,bottom:B,left:B,right:B,insideHorizontal:B,insideVertical:B},rows:info.map(([k,v])=>new D.TableRow({children:[cell(k,3000,{fill:LIGHT,b:true,sz:18}),cell(v,7466,{sz:18})]}))}));
     // KPIs
@@ -1446,10 +1462,11 @@ async function repWord(btn){
     const T=R.T,C=R.po,w=R.wb,b=t=>new D.Paragraph({bullet:{level:0},spacing:{after:40},children:[run(t,{size:19})]});
     kids.push(para("Highlights",{bold:true,size:21,color:NAVY},{spacing:{before:200,after:60}}));
     kids.push(b(`${repF(T.tot)} snacks delivered to ${T.sch} schools over ${R.days.length} delivery days: ${repF(T.tS)} to snack schools and ${repF(T.tN)} to nearby (kitchen) schools; ${repF(T.alg)} allergy snacks.`));
-    if(C.days.length)kids.push(b(`Snack PO $${money(C.total)} + Transportation PO $${money(C.trTotal)} = $${money(C.total+C.trTotal)} (${C.days.length} PO days).`));
-    kids.push(b(`Documents: ${w.st.paper[0]} of ${w.req.paper} handwritten waybills received; ${w.st.qr[0]} of ${w.req.qr} main QR scans and ${w.st.aq[0]} of ${w.req.aq} allergy scans done on SMeTS; ${w.out.length} deliveries with outstanding documents.`));
+    if(C.days.length&&!R.lite)kids.push(b(`Snack PO $${money(C.total)} + Transportation PO $${money(C.trTotal)} = $${money(C.total+C.trTotal)} (${C.days.length} PO days).`));
+    if(!R.lite)kids.push(b(`Documents: ${w.st.paper[0]} of ${w.req.paper} handwritten waybills received; ${w.st.qr[0]} of ${w.req.qr} main QR scans and ${w.st.aq[0]} of ${w.req.aq} allergy scans done on SMeTS; ${w.out.length} deliveries with outstanding documents.`));
     kids.push(b(`${R.iss.length} issues logged (${R.iss.filter(i=>i.status!=="closed").length} still open).`));
-    R.secs.filter(s=>s.k==="nr"&&s.rows.length).forEach(s=>kids.push(b(`${s.rows.length} delivery(ies) not received: `+s.rows.map(r=>r[1]+" ("+r[0]+")").join(", ")+".")));
+    R.secs.filter(s=>s.k==="none"&&s.rows.length).forEach(s=>kids.push(b(`Schools that received nothing: `+s.rows.map(r=>r[1]+" ("+repD(r[0])+", "+r[3]+" snacks)").join(", ")+".")));
+    R.secs.filter(s=>s.k==="nr"&&s.rows.length).forEach(s=>kids.push(b(`${s.rows.length} delivery problem(s) (not delivered, returned or lost): `+s.rows.map(r=>r[1]+" ("+repD(r[0])+", "+r[3]+")").join(", ")+".")));
     // sections
     for(const s of R.secs){kids.push(H(s.title));if(s.intro)kids.push(note(s.intro));if(s.rows.length||s.total)kids.push(tbl(s))}
     // photos
@@ -1458,20 +1475,20 @@ async function repWord(btn){
       kids.push(para([run(repD(i.date)+" · "+repNm(i.school)+" · "+(i.type||""),{bold:true,size:19,color:NAVY})],{},{keepNext:true,spacing:{before:160,after:60}}));
       const runs=[];for(const file of files){const im=await issPhoto(file);if(im){if(runs.length)runs.push(run("  "));runs.push(new D.ImageRun({data:im.data,transformation:{width:im.w,height:im.h}}))}}
       kids.push(runs.length?new D.Paragraph({children:runs}):note("(photos could not be loaded)"))}}
-    kids.push(H("Data gaps and notes"));(R.gaps.length?R.gaps:["No data gaps for this period."]).forEach(g=>kids.push(b(g)));
-    kids.push(b("Quantities and costs are calculated from the Waybill Tracker per school and the contract prices; this report is generated from the Taanayel warehouse desk system."));
+    kids.push(H(R.lite?"Notes":"Data gaps and notes"));(R.gaps.length?R.gaps:R.lite?[]:["No data gaps for this period."]).forEach(g=>kids.push(b(g)));
+    kids.push(b(R.lite?"Quantities are taken from the Waybill Tracker per school; this report is generated from the Taanayel warehouse desk system.":"Quantities and costs are calculated from the Waybill Tracker per school and the contract prices; this report is generated from the Taanayel warehouse desk system."));
     // sign-off
     kids.push(H("Sign-off"));const SW=TW/3;
     kids.push(new D.Table({width:{size:TW,type:D.WidthType.DXA},columnWidths:[SW,SW,SW],borders:{top:B,bottom:B,left:B,right:B,insideHorizontal:B,insideVertical:B},rows:[
       new D.TableRow({children:["Prepared by","Reviewed by","Approved by"].map(t=>cell(t,SW,{fill:NAVY,b:true,c:"FFFFFF",al:D.AlignmentType.CENTER,sz:18}))}),
       new D.TableRow({children:[[TD.WAREHOUSE_NAME||"","Warehouse / QA"],["","Operations Manager"],["","Project Manager"]].map(([n,r])=>cell([para("Name: "+(n||"____________________"),{size:18}),para("Role: "+r,{size:18}),para("Signature: _______________",{size:18},{spacing:{before:200,after:80}}),para("Date: ____ / ____ / ________",{size:18})],SW))})]}));
-    const head=new D.Header({children:[new D.Paragraph({alignment:D.AlignmentType.RIGHT,border:{bottom:{style:D.BorderStyle.SINGLE,size:4,color:"BFC7D1",space:2}},children:[run("HAND · Taanayel Warehouse · Monthly Operations Report · "+monName(R.m)+" ("+R.ptitle.replace(/ · .*/,"")+")",{size:15,color:GR})]})]});
+    const head=new D.Header({children:[new D.Paragraph({alignment:D.AlignmentType.RIGHT,border:{bottom:{style:D.BorderStyle.SINGLE,size:4,color:"BFC7D1",space:2}},children:[run("HAND · Taanayel Warehouse · "+(R.lite?"Monthly Snacks Distribution Report":"Monthly Operations Report")+" · "+monName(R.m)+" ("+R.ptitle.replace(/ · .*/,"")+")",{size:15,color:GR})]})]});
     const foot=new D.Footer({children:[new D.Paragraph({alignment:D.AlignmentType.CENTER,children:[new D.TextRun({font:F,size:15,color:GR,children:["Page ",D.PageNumber.CURRENT," of ",D.PageNumber.TOTAL_PAGES]})]})]});
     const doc=new D.Document({creator:"Taanayel warehouse desk",title:"Monthly Warehouse Operations Report "+monName(R.m),styles:{default:{document:{run:{font:F,size:19}}}},numbering:undefined,
       sections:[{properties:{page:{size:{width:11906,height:16838},margin:{top:900,bottom:900,left:720,right:720,header:400,footer:400}}},headers:{default:head},footers:{default:foot},children:kids}]});
     btn.textContent="Saving…";
     const data=new Uint8Array(await (await D.Packer.toBlob(doc)).arrayBuffer());
-    await S.downloads.save({filename:"Taanayel_Warehouse_Report_"+R.m+(R.pi===0?"_1-15":R.pi===1?"_16-end":"")+"_until_"+todayISO()+".docx",data});toast("Report ready");
+    await S.downloads.save({filename:(R.lite?"Taanayel_Snacks_Report_":"Taanayel_Warehouse_Report_")+R.m+(R.pi===0?"_1-15":R.pi===1?"_16-end":"")+"_until_"+todayISO()+".docx",data});toast("Report ready");
   }catch(e){if(e.code!=="declined")toast("Not downloaded: "+(e.message||e.code))}
   btn.disabled=false;btn.textContent=old}
 async function repXls(){
@@ -1491,18 +1508,18 @@ async function repXls(){
   const s0=wb.addWorksheet("Summary");s0.columns=[{width:34},{width:46}];
   s0.mergeCells("A1:B1");s0.getCell("A1").value="Monthly Warehouse Operations Report · Taanayel";s0.getCell("A1").font={bold:true,size:15,color:{argb:"FF1F3864"}};
   [["Programme","WFP School Snacks Programme · HAND"],["Period",R.ptitle+" ("+R.lo+" to "+(R.hi<todayISO()?R.hi:todayISO())+")"],["Prepared by",(TD.WAREHOUSE_NAME?TD.WAREHOUSE_NAME+" – ":"")+"Warehouse / QA"],["Generated",new Date().toLocaleString("en-GB")],[],...R.kpi,[],["Data gaps",R.gaps.join("\n")||"None"]].forEach(r=>{const x=s0.addRow(r);if(r.length){x.getCell(1).font={bold:true};x.getCell(1).fill={type:"pattern",pattern:"solid",fgColor:{argb:"FFEAF1FB"}};[1,2].forEach(i=>{x.getCell(i).border=bd;x.getCell(i).alignment={wrapText:true,vertical:"top"}})}});
-  const nm={daily:"Daily distribution",items:"Items",posum:"PO summary",poline:"PO by item",wb:"Waybills status",wbout:"Outstanding documents",nr:"Not delivered",iss:"Issues",qc:"QC",wt:"Weights",hyg:"Hygiene",drv:"Drivers"};
+  const nm={daily:"Daily distribution",items:"Items",posum:"PO summary",poline:"PO by item",wb:"Waybills status",wbout:"Outstanding documents",none:"Received nothing",nr:"Not delivered",iss:"Issues",qc:"QC",wt:"Weights",hyg:"Hygiene",drv:"Drivers"};
   R.secs.forEach(s=>sheet(nm[s.k]||s.title,s.title+" · "+R.ptitle,s.intro,s.cols,s.rows,s.total,s.bold));
   // raw detail: every waybill + quantities per school
   const inR=d=>R.days.includes(d),wr=wbRowsAll(false);
-  sheet("All waybills","All waybills (per school per day)","Status of every waybill and scan.",wr[0].map(h=>[h,h.length>12?12:9]),wr.slice(1).filter(r=>inR(r[0])));
+  if(!R.lite)sheet("All waybills","All waybills (per school per day)","Status of every waybill and scan.",wr[0].map(h=>[h,h.length>12?12:9]),wr.slice(1).filter(r=>inR(r[0])));
   const codes=Object.keys(INAME);
   sheet("Quantities per school","Quantities per school per day","Pieces of each item.",[["Date",10],["School",26],["School (Arabic)",26],["Type",8],["AM",7,1],["PM",7,1],["Main",7,1],["Allergy",7,1],...codes.map(k=>[INAME[k],8,1]),["Comment",24]],
     R.days.flatMap(d=>dayRows(d).map(r=>{const s=S.schools[r.id];return [d,s.en||"",s.name,s.type==="snack"?"Snack":"Nearby",r.am||"",r.pm||"",(r.am||0)+(r.pm||0)-(r.alg||0),r.alg||"",...codes.map(k=>(r.it||{})[k]||""),r.c||""]})));
-  sheet("Hygiene detail","Hygiene checklist – every checkpoint","",[["Date",10],["Warehouse",10],["Inspector",12],["Section",14],["#",4,1],["Checkpoint",50],["Answer",8],["Comment",24]],hyRows(R.hd));
-  sheet("Schools","Schools, Area Monitors and drivers","",[["School",30],["School (Arabic)",30],["Type",8],["Area Monitor",18],["Driver",20],["Arrival",8]],Object.values(S.schools).sort((a,b)=>(a.en||a.name).localeCompare(b.en||b.name)).map(s=>[s.en||"",s.name,s.type==="snack"?"Snack":"Nearby",s.am||"",driverName(s.driver)||"",s.eta||""]));
+  if(!R.lite)sheet("Hygiene detail","Hygiene checklist – every checkpoint","",[["Date",10],["Warehouse",10],["Inspector",12],["Section",14],["#",4,1],["Checkpoint",50],["Answer",8],["Comment",24]],hyRows(R.hd));
+  if(!R.lite)sheet("Schools","Schools, Area Monitors and drivers","",[["School",30],["School (Arabic)",30],["Type",8],["Area Monitor",18],["Driver",20],["Arrival",8]],Object.values(S.schools).sort((a,b)=>(a.en||a.name).localeCompare(b.en||b.name)).map(s=>[s.en||"",s.name,s.type==="snack"?"Snack":"Nearby",s.am||"",driverName(s.driver)||"",s.eta||""]));
   const buf=await wb.xlsx.writeBuffer();
-  try{await S.downloads.save({filename:"Taanayel_Warehouse_Data_"+R.m+(R.pi===0?"_1-15":R.pi===1?"_16-end":"")+"_until_"+todayISO()+".xlsx",data:new Uint8Array(buf)});toast("Excel ready")}catch(e){if(e.code!=="declined")toast("Not downloaded: "+(e.message||e.code))}}
+  try{await S.downloads.save({filename:(R.lite?"Taanayel_Snacks_Data_":"Taanayel_Warehouse_Data_")+R.m+(R.pi===0?"_1-15":R.pi===1?"_16-end":"")+"_until_"+todayISO()+".xlsx",data:new Uint8Array(buf)});toast("Excel ready")}catch(e){if(e.code!=="declined")toast("Not downloaded: "+(e.message||e.code))}}
 
 /* ---------- RENDER + EVENTS ---------- */
 const canReadTab=tab=>!S.pages||["view","edit"].includes(S.pages[tab]);
@@ -1609,7 +1626,7 @@ document.addEventListener("click",async e=>{
     await S.privateFiles.open(attachment.dataset.attachmentKind,attachment.dataset.attachmentId);
     return;
   }
-  {const rm=e.target.closest&&e.target.closest("[data-repmon],[data-reppart]");if(rm){if(rm.dataset.repmon)S.repMon=rm.dataset.repmon;else S.repPart=+rm.dataset.reppart;render();return}if(e.target.id==="repWord"){repWord(e.target);return}if(e.target.id==="repXls"){repXls();return}}{const pm=e.target.closest&&e.target.closest("[data-pommon]");if(pm){S.pomMon=pm.dataset.pommon;render();return}if(e.target.id==="pomXls"){pomXls();return}}
+  {const rl=e.target.closest&&e.target.closest("[data-replite]");if(rl){S.repLite=rl.dataset.replite==="1";render();return}const rm=e.target.closest&&e.target.closest("[data-repmon],[data-reppart]");if(rm){if(rm.dataset.repmon)S.repMon=rm.dataset.repmon;else S.repPart=+rm.dataset.reppart;render();return}if(e.target.id==="repWord"){repWord(e.target);return}if(e.target.id==="repXls"){repXls();return}}{const pm=e.target.closest&&e.target.closest("[data-pommon]");if(pm){S.pomMon=pm.dataset.pommon;render();return}if(e.target.id==="pomXls"){pomXls();return}}
   {const j=e.target.closest&&e.target.closest("[data-jump]");if(j){const id=j.dataset.jump;if(id==="top")window.scrollTo({top:0,behavior:"smooth"});else document.getElementById(id)?.scrollIntoView({behavior:"smooth"});return}}
   const t=e.target;
   const dayB=t.closest("[data-day]");if(dayB){S.day=dayB.dataset.day;render();return}
