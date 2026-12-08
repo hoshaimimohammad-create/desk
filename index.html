@@ -247,10 +247,23 @@ const seqOf=id=>S.schools[id]?.seq??99,etaTag=id=>{const e=S.schools[id]?.eta;re
 function dayRows(d){return (S.days[d]?.rows||[]).filter(r=>S.schools[r.id]&&!rec(d,r.id).skip)}
 /* PO quantity = the order. When the tracker shows only what the school received, the waybill keeps "sent" (the order total);
    the PO uses it (items scaled in proportion) and the GRN/SCN deduct the return. */
-function poR(d,r){const s=Math.round(+rec(d,r.id).sent||0),tot=(r.am||0)+(r.pm||0);if(!s||!tot||s===tot)return r;
+function poR(d,r){if(isND(d,r.id))return ndRow(d,r);return sentRow(d,r)}
+function sentRow(d,r){const s=Math.round(+rec(d,r.id).sent||0),tot=(r.am||0)+(r.pm||0);if(!s||!tot||s===tot)return r;
   const it={};Object.entries(r.it||{}).forEach(([k,v])=>it[k]=Math.round(v*s/tot));const am=Math.round((r.am||0)*s/tot);return {...r,am,pm:s-am,it,sentFix:tot}}
+/* His rule (8 Dec): the part of a school's order that never reached the school (e.g. AM shift closed, snow) is cancelled
+   from the PO and the Transportation PO, NOT deducted in the GRN/SCN, and listed in the "Not delivered" box.
+   Waybill: nd:true, sent = order total, ret = snacks not delivered, retNote = reason. */
+function isND(d,id){const x=rec(d,id);return !!x.nd&&!x.cancel&&!x.skip&&+x.ret>0}
+function scaleRow(r,n){const tot=(r.am||0)+(r.pm||0);if(!tot||n===tot)return r;if(n<=0)return {...r,am:0,pm:0,alg:0,main:0,it:{},ai:{}};
+  const f=v=>Math.round((v||0)*n/tot),it={},ai={};Object.entries(r.it||{}).forEach(([k,v])=>{const q=f(v);if(q)it[k]=q});Object.entries(r.ai||{}).forEach(([k,v])=>{const q=f(v);if(q)ai[k]=q});
+  const am=f(r.am),alg=f(r.alg);return {...r,am,pm:n-am,alg,main:n-alg,it,ai}}
+function ndRow(d,r){const x=rec(d,r.id),trk=(r.am||0)+(r.pm||0),base=Math.round(+x.sent||0)||trk;return scaleRow(r,Math.max(0,base-Math.round(+x.ret||0)))}
+/* The part that did not reach the school, as a row (items = order minus delivered). */
+function ndPart(d,r){const o=sentRow(d,r),g=ndRow(d,r),n=((o.am||0)+(o.pm||0))-((g.am||0)+(g.pm||0)),it={};
+  Object.entries(o.it||{}).forEach(([k,v])=>{const q=v-((g.it||{})[k]||0);if(q>0)it[k]=q});return {id:r.id,am:0,pm:n,it,nd:true}}
+function ndRows(d){return (S.days[d]?.rows||[]).filter(r=>S.schools[r.id]&&isND(d,r.id)).map(r=>ndPart(d,r))}
 /* What the school actually received: the tracker row minus the return. When "sent" is kept, the tracker already shows what was received. */
-function rcvRow(d,r){const x=rec(d,r.id),trk=(r.am||0)+(r.pm||0),sent=Math.round(+x.sent||0);if(sent&&sent!==trk&&!x.cancel)return r;
+function rcvRow(d,r){if(isND(d,r.id))return ndRow(d,r);const x=rec(d,r.id),trk=(r.am||0)+(r.pm||0),sent=Math.round(+x.sent||0);if(sent&&sent!==trk&&!x.cancel)return r;
   const o=retOf(d,r);if(!o)return r;if(o.n>=o.tot)return {...r,am:0,pm:0,alg:0,it:{},ai:{}};
   const f=v=>Math.round((v||0)*(o.tot-o.n)/o.tot),it={},ai={};Object.entries(r.it||{}).forEach(([k,v])=>{const q=v-(o.it[k]||0);if(q>0)it[k]=q});Object.entries(r.ai||{}).forEach(([k,v])=>{const q=f(v);if(q)ai[k]=q});
   const am=f(r.am);return {...r,am,pm:trk-o.n-am,alg:f(r.alg),it,ai}}
@@ -268,11 +281,11 @@ function errOf(d,r){if(!wbManual(d,r))return r.err||[];if(S.days[d]?.src!=="trac
   return sys!==trk?["Our number "+sys+" · Waybill Tracker "+trk]:[]}
 function skipRows(d){return (S.days[d]?.rows||[]).filter(r=>S.schools[r.id]&&rec(d,r.id).skip)}
 /* Snacks that went out but came back (whole school = cancel, part = ret). Items are split in proportion. */
-function retOf(d,r){const x=rec(d,r.id),tot=(r.am||0)+(r.pm||0),n=x.cancel?tot:Math.min(tot,Math.max(0,Math.round(+x.ret||0)));if(!n)return null;
+function retOf(d,r){const x=rec(d,r.id);if(x.nd&&!x.cancel)return null;const tot=(r.am||0)+(r.pm||0),n=x.cancel?tot:Math.min(tot,Math.max(0,Math.round(+x.ret||0)));if(!n)return null;
   const it={};Object.entries(r.it||{}).forEach(([k,v])=>{const q=n===tot?v:Math.round(v*n/tot);if(q)it[k]=q});
   return {n,tot,it,why:x.cancel?(x.cancelNote||"Not received"):(x.retNote||"Returned")}}
 function retHTML(d,r,x){const k=wbKey(d,r.id),n=Math.round(+x.ret||0),trk=(r.am||0)+(r.pm||0),sent=Math.round(+x.sent||0),tot=sent||trk;
-  const line=d>=WB_SYS_FROM?(n?`<div class="sub" style="color:var(--bad);font-weight:700">↩ Ordered ${tot} · returned ${n} this day${x.retNote?" · Reason: "+esc(x.retNote):""}</div>`:""):(n?`<div class="sub" style="color:var(--bad);font-weight:700">↩ Returned ${n} of ${tot} snacks${x.retNote?": "+esc(x.retNote):""}</div>`:"")+(sent&&sent!==trk?`<div class="sub">📦 PO uses the order: ${sent} sent (tracker shows ${trk} received)</div>`:"");
+  const line=x.nd&&n&&!x.cancel?`<div class="sub" style="color:var(--bad);font-weight:700">🚫 Ordered ${tot} · not delivered ${n} (cancelled from the PO, not in the GRN)${x.retNote?" · Reason: "+esc(x.retNote):""}</div>`:d>=WB_SYS_FROM?(n?`<div class="sub" style="color:var(--bad);font-weight:700">↩ Ordered ${tot} · returned ${n} this day${x.retNote?" · Reason: "+esc(x.retNote):""}</div>`:""):(n?`<div class="sub" style="color:var(--bad);font-weight:700">↩ Returned ${n} of ${tot} snacks${x.retNote?": "+esc(x.retNote):""}</div>`:"")+(sent&&sent!==trk&&!x.nd?`<div class="sub">📦 PO uses the order: ${sent} sent (tracker shows ${trk} received)</div>`:"");
   if(!canEditTab("wb"))return line;
   if(!(S.retOpen&&S.retOpen.has(k)))return line+`<div class="pills"><button class="chip" type="button" data-retopen>↩ Return / not delivered</button></div>`;
   return line+`<div class="card" style="margin:6px 0;padding:8px"><div class="bar"><label>Snacks returned <input type="number" min="0" max="${tot}" step="1" inputmode="numeric" data-rf="ret" value="${n||""}" style="width:6em"></label> <small>of ${tot}</small></div>
@@ -315,8 +328,8 @@ function renderWB(){
   });
   if(S.wbType&&!rows.some(r=>wbMiss(S.day,r,S.wbType)))html+=`<div class="empty">${S.wbType==="tr"?"No transfers on this day":"Nothing missing of this type on this day ✓"}</div>`;
   if(S.onlyMissing&&!rows.some(r=>isMissing(S.day,r.id)))html+=`<div class="empty">All waybills of this day are received ✓</div>`;
-  const sk=skipRows(S.day);
-  if(sk.length)html+=`<section class="group"><div class="ghead"><h3>🚫 Not delivered (not in the PO)</h3><span class="meta">${sk.length} schools</span></div>${sk.map(r=>{const s=S.schools[r.id],x=rec(S.day,r.id);return `<div class="row"><div class="nm"><b>${esc(s.name)}</b><small>${esc(s.en)} · ${(r.am||0)+(r.pm||0)} snacks</small><small class="items" style="color:var(--bad)">${esc(x.skipNote||"Not delivered this day")}</small></div>${canEditTab("wb")?`<div class="pills"><button class="chip" type="button" data-unskip="${S.day}|${esc(r.id)}">Undo</button></div>`:""}</div>`}).join("")}</section>`;
+  const sk=skipRows(S.day),nd=ndRows(S.day);
+  if(sk.length||nd.length)html+=`<section class="group"><div class="ghead"><h3>🚫 Not delivered (not in the PO)</h3><span class="meta">${sk.length} schools${nd.length?" · "+nd.length+" part":""}</span></div>${nd.map(r=>{const s=S.schools[r.id],x=rec(S.day,r.id);return `<div class="row"><div class="nm"><b>${esc(s.name)}</b><small>${esc(s.en)} · ${r.pm} of ${Math.round(+x.sent||0)} snacks not delivered (part)</small><small class="items" style="color:var(--bad)">${esc(x.retNote||"Part not delivered")}</small></div></div>`}).join("")}${sk.map(r=>{const s=S.schools[r.id],x=rec(S.day,r.id);return `<div class="row"><div class="nm"><b>${esc(s.name)}</b><small>${esc(s.en)} · ${(r.am||0)+(r.pm||0)} snacks</small><small class="items" style="color:var(--bad)">${esc(x.skipNote||"Not delivered this day")}</small></div>${canEditTab("wb")?`<div class="pills"><button class="chip" type="button" data-unskip="${S.day}|${esc(r.id)}">Undo</button></div>`:""}</div>`}).join("")}</section>`;
   if(rows.length)html+=daySumHTML(S.day,rows);
   return html;
 }
@@ -845,9 +858,9 @@ function skipTable(list){const kg=Object.assign({},PPK0,S.po.ppk||{}),nm=id=>S.s
   const kgT=(k,v)=>{const l=PO_LINES.find(l=>l[0]===k);return l&&l[2]==="kg"&&kg[k]>0?` <small>(${r2(v/kg[k])} kg)</small>`:""};
   list.forEach(([,r])=>ks.forEach(k=>tot[k]=(tot[k]||0)+((r.it||{})[k]||0)));const n=list.reduce((a,[,r])=>a+(r.am||0)+(r.pm||0),0);
   return `<div style="overflow-x:auto"><table class="sumt" style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">School</th><th>Snacks</th>${ks.map(k=>`<th>${esc(INAME[k]||k)}</th>`).join("")}<th style="text-align:left">Reason</th></tr></thead><tbody>
-  ${list.map(([d,r])=>`<tr><td>${esc(dayName(d))}</td><td>${esc(nm(r.id))}</td><td><b>${(r.am||0)+(r.pm||0)}</b></td>${ks.map(k=>`<td dir="ltr">${(r.it||{})[k]?r.it[k]+kgT(k,r.it[k]):"-"}</td>`).join("")}<td>${esc(rec(d,r.id).skipNote||"Not delivered")}</td></tr>`).join("")}
+  ${list.map(([d,r])=>`<tr><td>${esc(dayName(d))}</td><td>${esc(nm(r.id))}</td><td><b>${(r.am||0)+(r.pm||0)}</b>${r.nd?" <small>(part)</small>":""}</td>${ks.map(k=>`<td dir="ltr">${(r.it||{})[k]?r.it[k]+kgT(k,r.it[k]):"-"}</td>`).join("")}<td>${esc(r.nd?(rec(d,r.id).retNote||"Part not delivered"):(rec(d,r.id).skipNote||"Not delivered"))}</td></tr>`).join("")}
   ${list.length>1?`<tr><td colspan="2"><b>Total</b></td><td><b>${n}</b></td>${ks.map(k=>`<td dir="ltr"><b>${tot[k]}</b>${kgT(k,tot[k])}</td>`).join("")}<td></td></tr>`:""}</tbody></table></div>`}
-function poSkipBox(d){const sk=skipRows(d);if(!sk.length)return "";
+function poSkipBox(d){const sk=skipRows(d).concat(ndRows(d));if(!sk.length)return "";
   return `<section class="card" style="border:2px solid var(--bad,#c0392b)"><h3 style="margin:0 0 4px">🚫 Not delivered to the school · cancelled from this PO · ${esc(dayName(d))}</h3><p class="status-line" style="margin:0 0 8px">These snacks never reached the school (returned to the warehouse). They are NOT in this PO, the Transportation PO, the GRN or the SCN.</p>${skipTable(sk.map(r=>[d,r]))}</section>`}
 function renderTR(){return renderPOAny("tr")}
 function pomCalc(mon,from,to){const t=todayISO(),days=sortedDays().filter(d=>d>=PO_FROM&&d.slice(0,7)===mon&&d<=t&&(!from||+d.slice(8)>=from)&&(!to||+d.slice(8)<=to)&&dayRows(d).length);
@@ -913,7 +926,7 @@ function renderPOM(){
   <section class="card"><h3 style="margin:0 0 8px">Cost per day</h3><table class="sumt" style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left">Day</th><th>Snacks</th><th>Snack PO</th><th>Transportation PO</th><th>Day total</th><th>Returns</th><th>Net</th></tr></thead><tbody>
   ${[[parts[0][0],parts[0][1]],[parts[1][0],parts[1][1]]].map(([t,c])=>c.per.map(x=>{const rt=retCalc([x.d]).total;return `<tr><td>${esc(dayName(x.d))}</td><td dir="ltr">${f(x.parcels)}</td><td dir="ltr">${$m(x.total)}</td><td dir="ltr">${$m(x.tr)}</td><td dir="ltr">${$m(x.total+x.tr)}</td><td dir="ltr">${rt?"- "+$m(rt):"-"}</td><td dir="ltr"><b>${$m(x.total+x.tr-rt)}</b></td></tr>`}).join("")+(c.days.length?(rt=>`<tr style="background:var(--wait-soft)"><td><b>${esc(t)}</b></td><td dir="ltr"><b>${f(c.parcels)}</b></td><td dir="ltr"><b>${$m(c.total)}</b></td><td dir="ltr"><b>${$m(c.trTotal)}</b></td><td dir="ltr"><b>${$m(c.total+c.trTotal)}</b></td><td dir="ltr"><b>${rt?"- "+$m(rt):"-"}</b></td><td dir="ltr"><b>${$m(c.total+c.trTotal-rt)}</b></td></tr>`)(retCalc(c.days).total):"")).join("")}
   ${(rt=>`<tr style="background:var(--ok-soft)"><td><b>Whole month</b></td><td dir="ltr"><b>${f(all.parcels)}</b></td><td dir="ltr"><b>${$m(all.total)}</b></td><td dir="ltr"><b>${$m(all.trTotal)}</b></td><td dir="ltr"><b>${$m(all.total+all.trTotal)}</b></td><td dir="ltr"><b>${rt?"- "+$m(rt):"-"}</b></td><td dir="ltr"><b>${$m(all.total+all.trTotal-rt)}</b></td></tr>`)(retCalc(all.days).total)}</tbody></table></section>
-  ${(L=>L.length?`<section class="card" style="border:2px solid var(--bad,#c0392b)"><h3 style="margin:0 0 4px">🚫 Not delivered to the school · cancelled from the PO · ${esc(monName(m))}</h3><p class="status-line" style="margin:0 0 8px">Never reached the school. Not counted in any PO, GRN or SCN above.</p>${skipTable(L)}</section>`:"")(sortedDays().filter(d=>d>=PO_FROM&&d.slice(0,7)===m&&d<=todayISO()).flatMap(d=>skipRows(d).map(r=>[d,r])))}`}
+  ${(L=>L.length?`<section class="card" style="border:2px solid var(--bad,#c0392b)"><h3 style="margin:0 0 4px">🚫 Not delivered to the school · cancelled from the PO · ${esc(monName(m))}</h3><p class="status-line" style="margin:0 0 8px">Never reached the school. Not counted in any PO, GRN or SCN above.</p>${skipTable(L)}</section>`:"")(sortedDays().filter(d=>d>=PO_FROM&&d.slice(0,7)===m&&d<=todayISO()).flatMap(d=>skipRows(d).concat(ndRows(d)).map(r=>[d,r])))}`}
 async function pomXls(){
   if(!window.ExcelJS){toast("Excel library did not load");return}if(!S.downloads){toast("Download is not available here");return}
   const m=S.pomMon,parts=pomParts(m).map(([t,a,b])=>[t,pomCalc(m,a,b)]),all=parts[2][1],wb=new ExcelJS.Workbook(),thin={style:"thin",color:{argb:"FFB0B8BE"}},bd={top:thin,left:thin,bottom:thin,right:thin},M='"$"#,##0.00',Q='#,##0.##';
@@ -1374,6 +1387,7 @@ function repData(m,pi){
   /* Every delivery problem of the period: not delivered (skip), not received (cancel), part returned (ret), lost after delivery (lost, not deducted). */
   days.forEach(d=>(S.days[d]?.rows||[]).filter(r=>S.schools[r.id]).forEach(r=>{const x=rec(d,r.id),nm=repNm(r.id),ty=S.schools[r.id].type==="snack"?"Snack":"Nearby",p=poR(d,r),o=retOf(d,p);
     if(x.skip)notRec.push([d,nm,ty,(r.am||0)+(r.pm||0),"Not delivered: removed from the PO",x.skipNote||""]);
+    else if(isND(d,r.id)){const q=ndPart(d,r);notRec.push([d,nm,ty,q.pm,"Part not delivered: "+q.pm+" of "+(Math.round(+x.sent||0)||(r.am||0)+(r.pm||0))+", removed from the PO",x.retNote||""])}
     else if(x.cancel)notRec.push([d,nm,ty,o?o.tot:(p.am||0)+(p.pm||0),"Not received: all returned, kept in the PO, deducted in the GRN and SCN",x.cancelNote||""]);
     else if(o)notRec.push([d,nm,ty,o.n,"Returned "+o.n+" of "+o.tot+": kept in the PO, deducted in the GRN and SCN",x.retNote||""]);
     if(+x.lost>0)notRec.push([d,nm,ty,+x.lost,"Lost after delivery: NOT deducted from the supplier",x.lostNote||""])}));
