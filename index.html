@@ -547,9 +547,9 @@ function qcParse(t){
     const m=l.match(/^([^:]{2,50}):\s*(.+)$/);
     if(!m){if(!o.decision&&dec(l)&&/accept|reject/i.test(l))o.decision=dec(l);return}
     const k=m[1].trim(),v=m[2].trim().replace(/\.$/,""),kl=k.toLowerCase();
-    if(/product|item|material/.test(kl)&&!o.product)o.product=v;
+    if(/prod(uction)?\.? ?date|manufactur|mfg/.test(kl)){const [pv,ev]=v.split(/[–\-,;]?\s*(?:expiry|exp\.?|best before)\s*(?:date)?\s*:\s*/i),add=(a,x)=>a&&x&&!a.split(" / ").includes(x)?a+" / "+x:a||x;o.prod=add(o.prod,qcDate(pv)||pv.trim());if(ev)o.exp=add(o.exp,qcDate(ev)||ev.trim())}
+    else if(/product(?!ion)|item|material/.test(kl)&&!o.product)o.product=v;
     else if(/quantit|qty|sample/.test(kl)&&o.qty===""){o.qty=(v.match(/[\d.,]+/)||[""])[0].replace(/,/g,"");o.unit=v.replace(/[\d.,\s]+/,"").trim()||"units"}
-    else if(/prod(uction)?\.? ?date|manufactur|mfg/.test(kl))o.prod=qcDate(v)||v;
     else if(/expir|exp\.? ?date|best before|use by/.test(kl))o.exp=qcDate(v)||v;
     else if(/weight/.test(kl)&&o.weight===""){o.weight=(v.match(/[\d.,]+/)||[""])[0];o.wunit=v.replace(/^[\d.,\s]+/,"").trim()||"g/unit"}
     else if(/result|observ|finding|defect/.test(kl)&&!o.result)o.result=v;
