@@ -616,7 +616,10 @@ async function qcWord(btn,id){
     await S.downloads.save({filename:id?"QC_Report_"+list[0].date+".docx":"QC_Reports_"+(S.qcMonth||"all")+".docx",data});toast("Word file ready");
   }catch(e){if(e.code!=="declined")toast("Not downloaded: "+(e.message||e.code))}
   btn.disabled=false;btn.textContent=old}
-function qcDist(d){const it={};((S.days[d]||{}).rows||[]).forEach(r=>Object.entries(r.it||{}).forEach(([k,v])=>it[k]=(it[k]||0)+(+v||0)));
+function qcDist(d){const rows=(S.days[d]||{}).rows||[],cb={};rows.forEach(r=>Object.values(r.sh||{}).forEach(x=>{if(x&&x.mi&&x.mi.length&&+x.main>0){const k=x.mi.map(c=>INAME[c]||c).join(" + ");cb[k]=(cb[k]||0)+(+x.main)}}));
+  const tot=Object.values(cb).reduce((a,v)=>a+v,0);if(tot){const ks=Object.keys(cb).filter(k=>cb[k]>=tot*0.05).sort((a,b)=>cb[b]-cb[a]);if(ks.length)return ks.join(" · ")}
+  return qcDistItems(d)}
+function qcDistItems(d){const it={};((S.days[d]||{}).rows||[]).forEach(r=>Object.entries(r.it||{}).forEach(([k,v])=>it[k]=(it[k]||0)+(+v||0)));
   const max=Math.max(0,...Object.values(it));if(!max)return "";return Object.keys(it).filter(k=>it[k]>=max*0.25).sort((a,b)=>it[b]-it[a]).map(k=>INAME[k]||k).join(" + ")}
 function renderQC(){
   const months=[...new Set(S.qc.map(q=>(q.date||"").slice(0,7)).filter(Boolean))].sort().reverse();
