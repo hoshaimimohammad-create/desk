@@ -1309,7 +1309,12 @@ const HY_ALL=HY.flatMap(([s,q])=>q.map(([n,t])=>[n,t,s])),HY_L={yes:"Yes",no:"No
 let hyQ=Promise.resolve(),hyT=null;const hyHas={},hyPend={};
 const hyLS=k=>{try{return localStorage.getItem(k)||""}catch(_){return ""}};
 function hyDoc(d){return S.hyg[d]||{date:d,warehouse:hyLS("hyWh")||"Taanayel",inspector:hyLS("hyInsp"),a:{},c:{},action:""}}
-function hyCount(x){const a=x.a||{},c={yes:0,no:0,na:0};HY_ALL.forEach(([n])=>{if(c[a[n]]!=null)c[a[n]]++});c.left=HY_ALL.length-c.yes-c.no-c.na;return c}
+/* "Loading only" checklist (his ask, 10 Dec): only the loading points are filled; the others count as N/A. */
+const HY_LOAD=new Set([9,10,11,12,13,14,15,16,17,18]);
+const hyLoad=x=>!!x&&x.mode==="load";
+function hyAns(x,n){const v=((x&&x.a)||{})[n];return hyLoad(x)&&!HY_LOAD.has(+n)?(v||"na"):v}
+function hyAnsAll(x){return Object.fromEntries(HY_ALL.map(([n])=>[n,hyAns(x,n)]))}
+function hyCount(x){const a=hyAnsAll(x),c={yes:0,no:0,na:0};HY_ALL.forEach(([n])=>{if(c[a[n]]!=null)c[a[n]]++});c.left=HY_ALL.length-c.yes-c.no-c.na;return c}
 const hyDay=d=>new Date(d+"T12:00:00").toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short"});
 function renderHyg(){
   if(!S.ready.hygiene)return `<div class="empty">Loading…</div>`;
@@ -1320,11 +1325,12 @@ function renderHyg(){
   <div class="hy-head"><label class="fl">Date<input type="date" id="hy_date" value="${d}"></label>
   <label class="fl">Warehouse<input id="hy_wh" value="${esc(x.warehouse||"")}" autocomplete="off"></label>
   <label class="fl wide">Inspector<input id="hy_insp" value="${esc(x.inspector||"")}" placeholder="Name" autocomplete="name"></label></div>
+  <div class="bar" role="group" aria-label="Checklist type"><button class="chip" type="button" data-hymode="full" aria-pressed="${!hyLoad(x)}">Full checklist (18 points)</button><button class="chip" type="button" data-hymode="load" aria-pressed="${hyLoad(x)}">Loading only (points ${[...HY_LOAD][0]}–${[...HY_LOAD].pop()})</button></div>
   ${ymBar(hygMons(),hm,"hygmon")}
   ${days.length||d!==t?`<div class="bar" role="group" aria-label="Saved days">${d!==t&&!S.hyg[t]?`<button class="chip" type="button" data-hyday="${t}" aria-pressed="false">Today</button>`:""}${days.map(x2=>{const q=hyCount(S.hyg[x2]);return `<button class="chip" type="button" data-hyday="${x2}" aria-pressed="${x2===d}">${x2===t?"Today":esc(hyDay(x2))} <small>${q.left?(HY_ALL.length-q.left)+"/"+HY_ALL.length:"✓"}${q.no?" · "+q.no+" No":""}</small></button>`}).join("")}</div>`:""}
   </section>
   <div class="stats"><div class="stat ok"><b>${k.yes}</b><span>Yes</span></div><div class="stat bad"><b>${k.no}</b><span>No</span></div><div class="stat"><b>${k.na}</b><span>N/A</span></div><div class="stat${k.left?" warn":" ok"}"><b>${k.left}</b><span>Not answered</span></div></div>
-  ${HY.map(([sec,qs])=>`<section class="card hy-card"><h3 class="hy-sec">${esc(sec)}</h3>${qs.map(([n,txt])=>`<div class="hy-row${a[n]==="no"?" no":""}"><div class="hy-q"><b>${n}</b><span>${esc(txt)}</span></div>
+  ${HY.map(([sec,q0])=>[sec,hyLoad(x)?q0.filter(([n])=>HY_LOAD.has(n)):q0]).filter(([,qs])=>qs.length).map(([sec,qs])=>`<section class="card hy-card"><h3 class="hy-sec">${esc(sec)}</h3>${qs.map(([n,txt])=>`<div class="hy-row${a[n]==="no"?" no":""}"><div class="hy-q"><b>${n}</b><span>${esc(txt)}</span></div>
   <div class="hy-opts" role="group" aria-label="Point ${n}">${["yes","no","na"].map(v=>`<button type="button" data-hy="${n}" data-v="${v}" aria-pressed="${a[n]===v}">${HY_L[v]}</button>`).join("")}${a[n]==="no"||c[n]||S.hyOpen==n?"":`<button type="button" class="hy-add" data-hyopen="${n}" aria-label="Add a comment for point ${n}" title="Add a comment">💬</button>`}</div>
   ${a[n]==="no"||c[n]||S.hyOpen==n?`<input class="hy-c" data-hyc="${n}" value="${esc(c[n]||"")}" placeholder="${a[n]==="no"?"What is wrong? (comment)":"Comment"}" aria-label="Comment for point ${n}" autocomplete="off">`:""}</div>`).join("")}</section>`).join("")}
   <section class="card"><label class="fl">Corrective Action / Comments<textarea id="hy_action" rows="3">${esc(x.action||"")}</textarea></label>
@@ -1346,13 +1352,13 @@ function hyField(el){
   return undefined}
 function hyCommit(el){const p=hyField(el);if(p===undefined)return false;
   if(p){try{if(p.warehouse!=null)localStorage.setItem("hyWh",p.warehouse);if(p.inspector!=null)localStorage.setItem("hyInsp",p.inspector)}catch(_){}hySave(S.hygDay,p,true)}return true}
-function hyRows(days){return days.flatMap(d=>{const x=S.hyg[d];return HY_ALL.map(([n,t,s])=>[d,x.warehouse||"",x.inspector||"",s,n,t,HY_L[(x.a||{})[n]]||"",(x.c||{})[n]||""])})}
+function hyRows(days){return days.flatMap(d=>{const x=S.hyg[d];return HY_ALL.map(([n,t,s])=>[d,x.warehouse||"",x.inspector||"",s,n,t,HY_L[hyAns(x,n)]||"",(x.c||{})[n]||""])})}
 function hyXls(){const days=Object.keys(S.hyg).sort();if(!days.length){toast("No saved checklist yet");return}
-  const sum=[["Date","Warehouse","Inspector","Yes","No","N/A","Not answered",...HY_ALL.map(([n])=>n),"Corrective Action / Comments"],...days.map(d=>{const x=S.hyg[d],k=hyCount(x);return [d,x.warehouse||"",x.inspector||"",k.yes,k.no,k.na,k.left,...HY_ALL.map(([n])=>HY_L[(x.a||{})[n]]||""),x.action||""]})];
+  const sum=[["Date","Warehouse","Inspector","Yes","No","N/A","Not answered",...HY_ALL.map(([n])=>n),"Corrective Action / Comments"],...days.map(d=>{const x=S.hyg[d],k=hyCount(x);return [d,x.warehouse||"",x.inspector||"",k.yes,k.no,k.na,k.left,...HY_ALL.map(([n])=>HY_L[hyAns(x,n)]||""),(hyLoad(x)?"Loading only. ":"")+(x.action||"")]})];
   exportXLSX("Hygiene_Food_Safety_Checklist.xlsx",[["Summary",sum],["Details",[["Date","Warehouse","Inspector","Section","#","Checkpoint","Answer","Comment"],...hyRows(days)]]],true)}
 async function hyWord(btn){
   if(!S.downloads){toast("Download is not available here");return}
-  const d=S.hygDay,x=hyDoc(d),a=x.a||{},c=x.c||{},old=btn.textContent;btn.disabled=true;btn.textContent="Preparing…";
+  const d=S.hygDay,x=hyDoc(d),a=hyAnsAll(x),c=x.c||{},old=btn.textContent;btn.disabled=true;btn.textContent="Preparing…";
   try{await loadDocx();const D=window.docx;
     const F="Arial",TW=15400,W=[700,8300,900,900,900,3700],C=D.AlignmentType.CENTER;
     const B={style:D.BorderStyle.SINGLE,size:6,color:"000000"},NB={style:D.BorderStyle.NONE,size:0,color:"FFFFFF"};
@@ -1462,7 +1468,7 @@ function repData(m,pi){
   R.secs.push({k:"wt",title:"Weights: fruits and vegetables",intro:"Expected kg = pieces distributed ÷ pieces per kg. Received kg from the receiving form / invoice. Returned kg: calculated as the positive difference until 30 November, typed by hand from 1 December."+(wMiss.length?" Not filled: "+wMiss.join(", ")+".":""),
     cols:[["Date",11],["Item",12],["Pieces",10,1],["Expected kg",11,1],["Received kg",11,1],["Difference kg",11,1],["Returned kg",11,1],["Note",23]],rows:wr});
   // hygiene
-  const hd=Object.keys(S.hyg).filter(inR).sort(),hr=hd.map(d=>{const x=S.hyg[d],k=hyCount(x);const no=HY_ALL.filter(([n])=>(x.a||{})[n]==="no").map(([n,tx])=>"#"+n+" "+tx+((x.c||{})[n]?" ("+x.c[n]+")":""));return [repD(d),x.inspector||"",k.yes,k.no,k.na,k.left,[...no,x.action?"Action: "+x.action:""].filter(Boolean).join(" · ")]});
+  const hd=Object.keys(S.hyg).filter(inR).sort(),hr=hd.map(d=>{const x=S.hyg[d],k=hyCount(x);const no=HY_ALL.filter(([n])=>hyAns(x,n)==="no").map(([n,tx])=>"#"+n+" "+tx+((x.c||{})[n]?" ("+x.c[n]+")":""));return [repD(d),x.inspector||"",k.yes,k.no,k.na,k.left,[...no,x.action?"Action: "+x.action:""].filter(Boolean).join(" · ")]});
   const hMiss=days.filter(d=>d>="2026-11-17"&&(!S.hyg[loadDay(d)]||hyCount(S.hyg[loadDay(d)]).left>0));R.hMiss=hMiss;R.hd=hd;
   R.secs.push({k:"hyg",title:"Hygiene and food safety checklist",intro:"Warehouse checklist filled on each loading day, the day before delivery (18 checkpoints: before, during and after loading). "+hd.length+" checklists"+(hMiss.length?"; missing or incomplete for the delivery of: "+hMiss.map(repD).join(", "):"")+".",
     cols:[["Date",11],["Inspector",14],["Yes",7,1],["No",7,1],["N/A",7,1],["Blank",7,1],["Non-compliance / corrective action",47]],rows:hr});
@@ -1598,7 +1604,7 @@ async function repXls(){
 const canReadTab=tab=>!S.pages||["view","edit"].includes(S.pages[tab]);
 const canEditTab=tab=>S.pages?S.pages[tab]==="edit":S.full||(tab==="wb"&&S.canWb);
 const reportTabs=["wb","drv","iss","wt","po","tr","qc","hyg"];
-const editControls="form input,form select,form textarea,form button,select.st,.note-in,[data-subday],[data-unsub],[data-wt],[data-kg],[data-move],[data-fixiss],[data-editdrv],[data-savedrv],[data-editiss],[data-toggleiss],[data-delwt],[data-editqc],[data-hy],[data-hyopen],[data-hyc],#hy_wh,#hy_insp,#hy_action,#allGot,#smartScan";
+const editControls="form input,form select,form textarea,form button,select.st,.note-in,[data-subday],[data-unsub],[data-wt],[data-kg],[data-move],[data-fixiss],[data-editdrv],[data-savedrv],[data-editiss],[data-toggleiss],[data-delwt],[data-editqc],[data-hy],[data-hyopen],[data-hymode],[data-hyc],#hy_wh,#hy_insp,#hy_action,#allGot,#smartScan";
 function canEditControl(el){
   if(!canEditTab(S.tab))return false;
   if(el.matches("[data-subday],[data-unsub]"))return canEditTab("drv");
@@ -1728,6 +1734,7 @@ document.addEventListener("click",async e=>{
   if(t.id==="xlsScan"){scanXls();return}
   if(t.id==="xlsAM"){amXls();return}
   if(t.id==="bkNow"){if(!S.pages||(S.full&&reportTabs.every(canReadTab)))weekBackup($("#wkBackup"));return}
+  const hm=t.closest("[data-hymode]");if(hm){hySave(S.hygDay,{mode:hm.dataset.hymode});return}
   const hb=t.closest("[data-hy]");if(hb){const n=hb.dataset.hy,v=hb.dataset.v,cur=(hyDoc(S.hygDay).a||{})[n];hySave(S.hygDay,{a:{[n]:cur===v?"":v}});return}
   const ho=t.closest("[data-hyopen]");if(ho){S.hyOpen=ho.dataset.hyopen;render();const el=document.querySelector(`[data-hyc="${S.hyOpen}"]`);if(el)el.focus();return}
   const hd=t.closest("[data-hyday]");if(hd){S.hygDay=hd.dataset.hyday;render();window.scrollTo(0,0);return}
