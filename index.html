@@ -317,7 +317,7 @@ function renderWB(){
     <div class="stat bad"><b>${qpMiss}</b><span>scan papers not received</span></div>
     <div class="stat warn"><b>${qrMiss}</b><span>scans (QR) missing on the system</span></div>
   </div>
-  ${rows.length?`<div class="bar"><button class="btn" type="button" data-jump="daySum">📊 Day summary: snacks + items</button></div>`:""}
+  ${rows.length?`<div class="bar"><button class="btn" type="button" data-jump="daySum">📊 Day summary: snacks + items</button><button class="btn ghost" type="button" id="xlsDayOrd">⬇ Excel of this day (order layout)</button></div>`:""}
   <div class="bar wbt-bar">${WBT.map(([t,l])=>{const n=rows.filter(r=>wbMiss(S.day,r,t)).length;return n||S.wbType===t?`<button class="chip wbt" data-wbt="${t}" aria-pressed="${S.wbType===t}">${l} (${n})</button>`:""}).join("")}</div>
   <div class="bar">${rows.some(r=>errOf(S.day,r).length)?`<button class="chip err-chip" id="onlyErr" aria-pressed="${S.onlyErr}">❌ ${S.day>=WB_SYS_FROM?"Differences":"Differs from order"} (${rows.filter(r=>errOf(S.day,r).length).length})</button>`:""}</div></div>`;
   order.forEach(g=>{
@@ -1163,6 +1163,38 @@ async function exportXLSX(name,sheets,ltr){
   if(!S.downloads){toast("Download is not available here");return}
   try{await S.downloads.save({filename:name,data:new Uint8Array(data)});}catch(e){if(e.code!=="declined")toast("Not downloaded: "+(e.message||e.code))}
 }
+/* Day Excel in the supplier order layout (one row per school and shift), built from the day as it stands on the site. */
+async function dayOrdXls(d){
+  if(!window.ExcelJS){toast("Excel library did not load");return}
+  if(!S.downloads){toast("Download is not available here");return}
+  const all=(S.days[d]?.rows||[]).filter(r=>S.schools[r.id]),IN=k=>INAME[k]||k,lines=[],keys=new Set();
+  const shOf=r=>{const sh=r.sh||{},o=[];["AM","PM"].forEach(k=>{const x=sh[k],n=k==="AM"?+r.am||0:+r.pm||0;if(x&&+x.n>0)o.push([k,x]);else if(n>0)o.push([k,{n,mi:Object.keys(r.it||{}),alg:[],main:n}])});return o};
+  all.forEach(r=>{const s=S.schools[r.id],x=rec(d,r.id),nd=isND(d,r.id);shOf(r).forEach(([k,v])=>{const it={};(v.mi||[]).forEach(c=>{it[c]=(it[c]||0)+(+v.main||0)});(v.alg||[]).forEach(a=>(a.it||[]).forEach(c=>{it[c]=(it[c]||0)+(+a.n||0)}));Object.keys(it).forEach(c=>keys.add(c));
+    const algN=(v.alg||[]).reduce((t,a)=>t+(+a.n||0),0),cm=algN?[`${v.main} × ${(v.mi||[]).map(IN).join(" + ")}`].concat(v.alg.map(a=>`${a.n} × ${(a.it||[]).map(IN).join(" + ")}`)).join(" · "):"";
+    const st=x.skip?"Not delivered"+(x.skipNote?": "+x.skipNote:""):nd?"Delivered, "+(x.retNote||"part not delivered"):"Delivered";
+    lines.push({r,s,k,n:+v.n||0,algN,it,cm,st,del:!x.skip})})});
+  if(!lines.length){toast("No schools on this day");return}
+  const ks=PO_LINES.map(l=>l[0]).filter(c=>keys.has(c)).concat([...keys].filter(c=>!PO_LINES.some(l=>l[0]===c)));
+  const wb=new ExcelJS.Workbook(),ws=wb.addWorksheet(dayName(d).slice(0,31),{views:[{state:"frozen",ySplit:4}],pageSetup:{orientation:"landscape",fitToPage:true,fitToWidth:1,fitToHeight:0}});
+  const thin={style:"thin",color:{argb:"FFB0B8BE"}},bd={top:thin,left:thin,bottom:thin,right:thin};
+  const hd=["Delivery","Area","Area monitor","Village","School","CERD code","Shift","Parcels","Allergy"].concat(ks.map(IN),["Parcels to pack (allergy substitutions)","Status"]);
+  ws.columns=hd.map((h,i)=>({width:[12,14,18,16,40,10,7,9,8][i]||(i>=hd.length-2?(i===hd.length-1?40:46):12)}));
+  ws.getCell("A1").value="SMP / WFP.26 – In-School Snacks – Order by school – "+dayName(d);ws.getCell("A1").font={bold:true,size:13};
+  ws.getCell("A2").value="From the Taanayel site (Waybills page): delivered + not delivered, by school and shift";ws.getCell("A2").font={italic:true,color:{argb:"FF5A6570"}};
+  const h=ws.getRow(4);h.values=hd;h.eachCell(c=>{c.font={bold:true,color:{argb:"FFFFFFFF"}};c.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF18232B"}};c.border=bd;c.alignment={vertical:"middle",horizontal:"center",wrapText:true}});h.height=30;
+  const tot={del:0,no:0},ti={};
+  lines.sort((a,b)=>(a.s.area||"").localeCompare(b.s.area||"")||(a.s.am||"").localeCompare(b.s.am||"")||(a.s.en||"").localeCompare(b.s.en||"")||a.k.localeCompare(b.k)).forEach(L=>{
+    const row=ws.addRow([dayName(d),L.s.area||"",L.s.am||"",L.s.village||"",L.s.name,CERD[L.r.id]||"",L.k,L.n,L.algN].concat(ks.map(c=>L.it[c]||0),[L.cm,L.st]));
+    row.eachCell({includeEmpty:true},(c,i)=>{c.border=bd;c.alignment={vertical:"middle",horizontal:i===5?"right":i>=6&&i<=9+ks.length?"center":"left",readingOrder:i===5?"rtl":"ltr",wrapText:i>=hd.length-1}});
+    if(!L.del)row.eachCell({includeEmpty:true},c=>{c.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FFF8D7DA"}}});
+    else if(/Delivered, /.test(L.st))row.getCell(hd.length).fill={type:"pattern",pattern:"solid",fgColor:{argb:"FFFFF3CD"}};
+    if(L.del){tot.del+=L.n;ks.forEach(c=>ti[c]=(ti[c]||0)+(L.it[c]||0))}else tot.no+=L.n});
+  all.forEach(r=>{if(isND(d,r.id)){const x=rec(d,r.id),miss=Math.round(+x.sent||0)-((+r.am||0)+(+r.pm||0));if(miss>0)tot.no+=miss}});
+  ws.addRow([]);
+  const t1=ws.addRow(["Total delivered","","","","","","",tot.del,""].concat(ks.map(c=>ti[c]||0)));t1.font={bold:true};t1.eachCell(c=>{c.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FFD4EDDA"}};c.border=bd});
+  if(tot.no){const t2=ws.addRow(["Not delivered (not in the PO)","","","","","","",tot.no]);t2.font={bold:true};t2.eachCell(c=>{c.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FFF8D7DA"}};c.border=bd})}
+  const buf=await wb.xlsx.writeBuffer();
+  try{await S.downloads.save({filename:"Order_layout_"+d+".xlsx",data:new Uint8Array(buf)});toast("Excel ready")}catch(e){if(e.code!=="declined")toast("Not downloaded: "+(e.message||e.code))}}
 async function drvXls(){
   if(!window.ExcelJS){toast("Excel library did not load");return}
   if(!S.downloads){toast("Download is not available here");return}
@@ -1673,6 +1705,7 @@ document.addEventListener("click",async e=>{
   if(t.id==="copyMiss"){const txt=missText();try{await navigator.clipboard.writeText(txt);toast("List copied")}catch(_){const ta=document.createElement("textarea");ta.value=txt;ta.style.cssText="width:100%;height:200px";t.closest(".bar").after(ta);ta.select();toast("Select the text and copy it")}return}
   if(t.id==="xlsMiss"){exportXLSX("Missing_Waybills_upto_"+todayISO()+".xlsx",[["Missing",wbRowsAll(true)],["All waybills",wbRowsAll(false)]],true);return}
   if(t.id==="xlsDrv"){drvXls();return}
+  if(t.id==="xlsDayOrd"){dayOrdXls(S.day);return}
   if(t.id==="docIss"){issWord(t);return}
   if(t.id==="wkBackup"){if(!S.pages||(S.full&&reportTabs.every(canReadTab)))weekBackup(t);return}
   if(t.id==="wtPrint"){wtWord(t);return}
