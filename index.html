@@ -636,10 +636,10 @@ function renderQC(){
     ${S.privateFiles?`<small>Save the report, then open Attachments on its card.</small>`:`<label class="fl">Photos or files (optional)<input type="file" id="q_files" multiple accept="image/*,application/pdf"></label>`}
     <label class="fl full">Note (optional, highlights the report in yellow)<input id="q_note" placeholder="e.g. Packing done in Halat, not at LPH"></label>
     <label class="fl full">Paste the QC report here, as you received it<textarea id="q_raw" rows="7" placeholder="WFP School Snacks Project – Raw Material Inspection&#10;* Product: …&#10;* Quantity inspected: …&#10;Decision: …"></textarea></label>
-    <div class="full bar"><button class="btn" type="submit" id="q_btn">Save report</button><button class="btn ghost" type="button" id="q_noqc" title="There was no QC on this distribution date: it will not count as missing">No QC this day</button><button class="btn ghost" type="button" id="q_cancel" hidden>Cancel edit</button><span class="status-line" id="q_stat">One report per distribution day. Items sent for the same day are added to that day's report.</span></div>
+    <div class="full bar"><button class="btn" type="submit" id="q_btn">Save report</button><label class="meta">Packing date <input type="date" id="q_nopack" aria-label="Packing date without QC"></label><button class="btn ghost" type="button" id="q_noqc" title="No QC on this packing day: its distribution day will show No QC this day, not missing">No QC this day</button><button class="btn ghost" type="button" id="q_cancel" hidden>Cancel edit</button><span class="status-line" id="q_stat">One report per distribution day. Items sent for the same day are added to that day's report.</span></div>
   </form>`;
   const noList=(S.qcNo||[]).filter(q=>!S.qcMonth||(q.date||"").startsWith(S.qcMonth)).sort((a,b)=>(b.date||"").localeCompare(a.date||""));
-  const noHtml=noList.length?`<section class="card"><h3 style="margin:0 0 6px">No QC this day (${noList.length})</h3>${noList.map(q=>`<div class="bar" style="justify-content:space-between"><span><b>${esc(dayName(q.date))}</b> · No QC this day${q.why?" · "+esc(q.why):""}</span><button class="chip" type="button" data-unnoqc="${esc(q._id)}">Undo</button></div>`).join("")}</section>`:"";
+  const noHtml=noList.length?`<section class="card"><h3 style="margin:0 0 6px">No QC this day (${noList.length})</h3>${noList.map(q=>`<div class="bar" style="justify-content:space-between"><span><b>${esc(dayName(q.date))}</b> · No QC this day${q.pack?` <small>(packing ${esc(dayName(q.pack))})</small>`:""}${q.why?" · "+esc(q.why):""}</span><button class="chip" type="button" data-unnoqc="${esc(q._id)}">Undo</button></div>`).join("")}</section>`:"";
   if(!list.length&&(S.qc.length||noList.length))return html+`<div class="bar">${mSel}</div>${noHtml}<div class="empty">No QC reports in this month.</div>`;
   if(!list.length)return html+`<div class="empty">No QC reports yet. Pick the distribution date, paste the report and press Save report.</div>`;
   html+=`<div class="bar">${mSel}<span class="meta">${list.length} reports${noList.length?` · ${noList.length} days without QC`:""}</span><button class="btn ghost" id="xlsQc" type="button">Download Excel</button><button class="btn ghost" id="wordQc" type="button">Download Word (with photos)</button></div>`;
@@ -681,12 +681,14 @@ async function qcSubmit(){
       if(S.db.saveQc)await S.db.saveQc(date,rec,ex||(S.qcNo||[]).find(x=>x._id===date));else await col.doc(date).set(rec);qcReset();toast(ex?`Added to the ${date} report`:"QC report saved")}
   }catch(err){stat.textContent="Not saved: "+(err.message||err.code)}
   btn.disabled=false}
-async function qcNoSave(btn){const date=$("#q_date").value,why=($("#q_note")||{value:""}).value.trim();if(!date){toast("Pick the distribution date");return}
+/* No QC is entered by PACKING date (QC happens that day, his rule 10 Dec); it is shown on the distribution day packed that day. */
+function qcDistOf(pack){const d=loadFor(pack);if(d)return d;const x=new Date(pack+"T12:00:00");x.setDate(x.getDate()+1);if(x.getDay()===0)x.setDate(x.getDate()+1);return x.toISOString().slice(0,10)}
+async function qcNoSave(btn){const pack=$("#q_nopack").value,why=($("#q_note")||{value:""}).value.trim();if(!pack){toast("Pick the packing date that had no QC");return}const date=qcDistOf(pack);
   if(S.qc.some(q=>q._id===date||q.date===date)){toast("This date already has a QC report");return}
   if(qcNoDay(date)){toast("Already marked: No QC this day");return}
-  btn.disabled=true;try{const rec={date,noqc:true,why,items:[],at:new Date().toISOString()};
+  btn.disabled=true;try{const rec={date,pack,noqc:true,why,items:[],at:new Date().toISOString()};
     if(S.db.saveQc)await S.db.saveQc(date,rec,null);else await S.db.collection("qc").doc(date).set(rec);
-    qcReset();toast("Saved: No QC on "+date)}catch(err){toast("Not saved: "+(err.message||err.code))}
+    qcReset();toast("Saved: no QC on packing "+pack+" · distribution "+date)}catch(err){toast("Not saved: "+(err.message||err.code))}
   btn.disabled=false}
 /* Until 30 Nov 2026 the return was calculated (received - waybill kg). From 1 Dec 2026 it is typed by hand; old days stay as they were. */
 const WT_MANUAL_FROM="2026-12-01";
