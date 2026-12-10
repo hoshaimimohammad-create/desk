@@ -129,7 +129,9 @@ async function runBookmarklet(config, submit, format) {
         const cerd = String(item?.schoolRef ?? "").trim();
         if (!/^[A-Za-z0-9_-]{1,64}$/.test(cerd) || typeof item?.state !== "string" ||
           !/^[A-Za-z0-9_ -]{1,64}$/.test(item.state)) throw new Error("SMeTS returned an invalid CERD or item state.");
-        order.items.push({ cerd, state: item.state });
+        // An order zeroed on SMeTS (AM and PM both 0) needs no scan: send it as ZERO so the desk does not count it.
+        const zero = [item?.quantityAm, item?.quantityPm].every(v => v !== undefined && v !== null && v !== "" && Number(v) === 0);
+        order.items.push({ cerd, state: zero ? "ZERO" : item.state });
         if (++itemCount > 15000) throw new Error("More than 15000 recent items. Use the paste backup.");
       });
     } }));

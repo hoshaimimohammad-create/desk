@@ -105,7 +105,7 @@ select.st:disabled{opacity:1;cursor:default;-webkit-appearance:none;appearance:n
 small.items{display:block;color:var(--ink-2,inherit);opacity:.85}small.items.alg{color:var(--warn)}.alg-pills{grid-column:1/-1;margin-top:2px}.row>.sub,.row>.card{grid-column:1/-1}
 select.st{appearance:none;-webkit-appearance:none;border:0;border-radius:999px;padding:5px 12px;font:600 .82rem var(--f-body);cursor:pointer;min-width:98px;text-align:center}
 .s-wait{background:var(--wait-soft);color:var(--wait)} .s-company,.s-driver{background:var(--warn-soft);color:var(--warn)}
-.s-got,.s-done{background:var(--ok-soft);color:var(--ok)} .s-lost,.s-no{background:var(--bad-soft);color:var(--bad)}
+.s-got,.s-done,.s-zero{background:var(--ok-soft);color:var(--ok)} .s-lost,.s-no{background:var(--bad-soft);color:var(--bad)}
 .note-in{grid-column:1/-1;width:100%;border:1px dashed var(--line);background:transparent;color:var(--ink);border-radius:6px;padding:4px 8px;font:400 .82rem var(--f-body)}
 .empty{background:var(--panel);border:1px dashed var(--line);border-radius:12px;padding:22px;text-align:center;color:var(--muted)}
 .flag{background:var(--flag);color:var(--flag-ink);border-radius:8px;padding:8px 10px;font-size:.85rem}
@@ -197,7 +197,9 @@ nav button.need::after,#wkBackup.need::after{content:"";display:inline-block;wid
 
 <script>
 const PAPER=[["wait","Pending"],["got","Received ✓"],["lost","Lost"]];
-const QR=[["wait","Scan: waiting"],["done","Scan ✓"],["no","Scan missing"]];
+const QR=[["wait","Scan: waiting"],["done","Scan ✓"],["no","Scan missing"],["zero","Scan not needed (0 on SMeTS)"]];
+/* "zero" = the school's quantity is 0 on SMeTS (order zeroed): no scan is needed and it is not counted (his rule, 10 Dec). */
+const scOK=v=>v==="done"||v==="zero";
 const ISSUE_TYPES=["Missing or lost waybill","Short quantity","Quality","Damage","Late delivery","Order or allergy error","Other"];
 const TD=window.TD_CONFIG||{};const FULL_EMAILS=TD.FULL_EMAILS||[];
 const OWNERS=TD.OWNERS||["Warehouse","Supplier","Driver","Area Monitor","Packing House","WFP","Office (Officers)","Other"];
@@ -240,7 +242,7 @@ function rowOf(d,id){return (S.days[d]?.rows||[]).find(r=>r.id===id)||{}}
 /* Order files put the allergy split in the comment ("106 × ... · 1 × ..."); it is already shown on the AM/PM and allergy lines, so hide it. Real tracker comments still show. */
 function cShow(c){c=(c||"").trim();return c&&!c.split("\n").every(l=>/^((AM|PM):\s*)?\d[\d,]*\s*×\s/.test(l.trim()))?c:""}
 function hasAlg(d,id){return S.schools[id]?.type==="snack"&&(rowOf(d,id).alg||0)>0}
-function isMissing(d,id){const s=S.schools[id];const r=rec(d,id);if(r.cancel)return false;if(hasAlg(d,id)&&((r.ap||"wait")!=="got"||(r.aq||"wait")!=="done"))return true;if((r.paper||"wait")!=="got")return true;if(s&&s.type==="snack"&&((r.qr||"wait")!=="done"||r.qp!=="got"))return true;return false}
+function isMissing(d,id){const s=S.schools[id];const r=rec(d,id);if(r.cancel)return false;if(hasAlg(d,id)&&((r.ap||"wait")!=="got"||!scOK(r.aq)))return true;if((r.paper||"wait")!=="got")return true;if(s&&s.type==="snack"&&(!scOK(r.qr)||r.qp!=="got"))return true;return false}
 function driverOf(id,d){const s=S.schools[id],b=s&&s.driver&&S.drivers[s.driver]?s.driver:"_none",r=d&&S.subs[d]&&S.subs[d].rep&&S.subs[d].rep[b];return r&&S.drivers[r]?r:b}
 function driverName(did){return did==="_none"?"No driver":(S.drivers[did]?.en||S.drivers[did]?.name||did)}
 const seqOf=id=>S.schools[id]?.seq??99,etaTag=id=>{const e=S.schools[id]?.eta;return e?`<span class="tag eta" dir="ltr">🕒 ${esc(e)}</span>`:""};
@@ -297,7 +299,7 @@ function sortedDays(){return Object.keys(S.days).sort()}
 /* ---------- WAYBILLS ---------- */
 const WBT=[["paper","Handwritten missing"],["qp","Scan paper missing"],["qr","QR scan missing"],["ap","Allergy paper missing"],["aq","Allergy scan missing"],["tr","🔁 Transfer"]];
 function wbMiss(d,r,t){if(t==="tr")return /transfer/i.test(r.c||"");const s=S.schools[r.id],x=rec(d,r.id),sn=s&&s.type==="snack",ag=sn&&(r.alg||0)>0;
-  return t==="paper"?x.paper!=="got":t==="qp"?sn&&x.qp!=="got":t==="qr"?sn&&(x.qr||"wait")!=="done":t==="ap"?ag&&x.ap!=="got":t==="aq"?ag&&(x.aq||"wait")!=="done":true}
+  return t==="paper"?x.paper!=="got":t==="qp"?sn&&x.qp!=="got":t==="qr"?sn&&!scOK(x.qr):t==="ap"?ag&&x.ap!=="got":t==="aq"?ag&&!scOK(x.aq):true}
 function renderWB(){
   const days=sortedDays();
   if(!S.ready.days)return `<div class="empty">Loading…</div>`;
@@ -306,7 +308,7 @@ function renderWB(){
   const rows=dayRows(S.day);
   if(S.days[S.day]?.holiday)return `<div class="wb-top">${navHTML(days)}</div><section class="card" style="border:2px solid var(--wait);text-align:center"><h3 style="margin:6px 0">🇱🇧 ${esc(dayName(S.day))}: Holiday</h3><p class="status-line">${esc(S.days[S.day].holiday)}. No delivery, no waybills, no scans.</p></section>`;
   let need=0,got=0,lost=0,qrMiss=0,qpMiss=0;
-  rows.forEach(r=>{const s=S.schools[r.id],x=rec(S.day,r.id);need++;if(x.paper==="got")got++;if(x.paper==="lost")lost++;if(s.type==="snack"&&(x.qr||"wait")!=="done")qrMiss++;if(s.type==="snack"&&x.qp!=="got")qpMiss++;});
+  rows.forEach(r=>{const s=S.schools[r.id],x=rec(S.day,r.id);need++;if(x.paper==="got")got++;if(x.paper==="lost")lost++;if(s.type==="snack"&&!scOK(x.qr))qrMiss++;if(s.type==="snack"&&x.qp!=="got")qpMiss++;});
   const groups={};rows.forEach(r=>{const g=driverOf(r.id,S.day);(groups[g]=groups[g]||[]).push(r)});
   const order=Object.keys(groups).sort((a,b)=>(S.drivers[a]?.order??99)-(S.drivers[b]?.order??99));
   let html=`<input type="search" class="search" id="q" placeholder="🔍 Search: school (English or عربي), Area Monitor or driver…" value="${esc(S.q)}" autocomplete="off"><div class="wb-top">${navHTML(days)}${scanBox()}
@@ -459,7 +461,7 @@ function renderMiss(){
   if(!list.length)return `<div class="empty">No missing waybill up to today ✓</div>`;
   const by={};list.forEach(m=>{const g=driverOf(m.r.id,m.d);(by[g]=by[g]||[]).push(m)});
   const order=Object.keys(by).sort((a,b)=>(S.drivers[a]?.order??99)-(S.drivers[b]?.order??99));
-  let paper=list.filter(m=>(rec(m.d,m.r.id).paper||"wait")!=="got").length,qr=list.filter(m=>S.schools[m.r.id].type==="snack"&&(rec(m.d,m.r.id).qr||"wait")!=="done").length,qpm=list.filter(m=>S.schools[m.r.id].type==="snack"&&rec(m.d,m.r.id).qp!=="got").length;
+  let paper=list.filter(m=>(rec(m.d,m.r.id).paper||"wait")!=="got").length,qr=list.filter(m=>S.schools[m.r.id].type==="snack"&&!scOK(rec(m.d,m.r.id).qr)).length,qpm=list.filter(m=>S.schools[m.r.id].type==="snack"&&rec(m.d,m.r.id).qp!=="got").length;
   let html=`<div class="stats"><div class="stat bad"><b>${paper}</b><span>handwritten waybills missing</span></div><div class="stat bad"><b>${qpm}</b><span>ورقة سكان ناقصة</span></div><div class="stat warn"><b>${qr}</b><span>سكان ناقص</span></div><div class="stat"><b>${order.length}</b><span>drivers to follow up</span></div><div class="stat"><b>${new Set(list.map(m=>m.d)).size}</b><span>days with missing</span></div></div>
   <div class="bar"><button class="btn" id="copyMiss">Copy the list (WhatsApp / email)</button><button class="btn ghost" id="xlsMiss">Download Excel</button></div>
   <p class="status-line">Covers all days up to ${esc(dayName(t))}. Change the status here or on the Waybills page.</p>`;
@@ -472,7 +474,7 @@ function missText(){
   let t="Missing waybills – SMP WFP.26 – up to "+todayISO()+"\n";
   Object.keys(by).sort((a,b)=>(S.drivers[a]?.order??99)-(S.drivers[b]?.order??99)).forEach(g=>{
     t+="\n"+driverName(g)+(S.drivers[g]?" ("+S.drivers[g].phone+")":"")+":\n";
-    by[g].forEach(m=>{const s=S.schools[m.r.id],x=rec(m.d,m.r.id),need=[];if((x.paper||"wait")!=="got")need.push(x.paper==="lost"?"waybill LOST":"paper waybill");if(s.type==="snack"&&x.qp!=="got")need.push(x.qp==="lost"?"scan waybill paper LOST":"scan waybill paper");if(hasAlg(m.d,m.r.id)){if((x.ap||"wait")!=="got")need.push(x.ap==="lost"?"ALLERGY waybill LOST":"ALLERGY waybill");if((x.aq||"wait")!=="done")need.push("ALLERGY QR scan")}if(s.type==="snack"&&(x.qr||"wait")!=="done")need.push("QR scan");t+="- "+m.d+" · "+s.name+" ("+(s.en||m.r.id)+"): "+need.join(" + ")+"\n"});
+    by[g].forEach(m=>{const s=S.schools[m.r.id],x=rec(m.d,m.r.id),need=[];if((x.paper||"wait")!=="got")need.push(x.paper==="lost"?"waybill LOST":"paper waybill");if(s.type==="snack"&&x.qp!=="got")need.push(x.qp==="lost"?"scan waybill paper LOST":"scan waybill paper");if(hasAlg(m.d,m.r.id)){if((x.ap||"wait")!=="got")need.push(x.ap==="lost"?"ALLERGY waybill LOST":"ALLERGY waybill");if(!scOK(x.aq))need.push("ALLERGY QR scan")}if(s.type==="snack"&&!scOK(x.qr))need.push("QR scan");t+="- "+m.d+" · "+s.name+" ("+(s.en||m.r.id)+"): "+need.join(" + ")+"\n"});
   });return t;
 }
 
@@ -581,6 +583,8 @@ function qcRows(it){const sp=qcSpec(it),NA="Requirement not received yet",v=x=>x
    ["Packaging","",pk],
    ["Decision","",it.decision||""]]}
 function qcNew(q){return (q.date||"")>=QC_FORM_FROM}
+/* Days marked "No QC this day" (his rule, 10 Dec): not a missing report. Stored as qc docs {date,noqc:true,why}. */
+function qcNoDay(d){return (S.qcNo||[]).find(q=>q._id===d||q.date===d)||null}
 function qcFormHtml(it,i){const rows=qcRows(it),ok=it.decision==="Accepted for packing",bad=it.decision==="Rejected";const ex=Object.entries(it.extra||{}).filter(([k])=>!/pack|bag|seal|appear|look|fresh|colou?r/i.test(k));
   return `<div style="margin:10px 0 4px"><b>${i+1}. ${esc(it.product||"—")}</b></div><div class="tbl iss-tbl"><table><thead><tr><th style="width:32%">Criteria</th><th>Result</th></tr></thead><tbody>
   ${rows.map(([k,r,v])=>`<tr><td><b>${esc(k)}</b></td><td>${k==="Decision"&&v?`<span class="chip" style="${ok?"background:var(--ok-soft);color:var(--ok)":bad?"background:var(--bad-soft);color:var(--bad)":"background:var(--wait-soft)"}">${esc(v)}</span>`:/⚠/.test(v)?`<b style="color:var(--bad)">${esc(v)}</b>`:esc(v||"—")}</td></tr>`).join("")}
@@ -622,7 +626,7 @@ function qcDist(d){const rows=(S.days[d]||{}).rows||[],cb={};rows.forEach(r=>Obj
 function qcDistItems(d){const it={};((S.days[d]||{}).rows||[]).forEach(r=>Object.entries(r.it||{}).forEach(([k,v])=>it[k]=(it[k]||0)+(+v||0)));
   const max=Math.max(0,...Object.values(it));if(!max)return "";return Object.keys(it).filter(k=>it[k]>=max*0.25).sort((a,b)=>it[b]-it[a]).map(k=>INAME[k]||k).join(" + ")}
 function renderQC(){
-  const months=[...new Set(S.qc.map(q=>(q.date||"").slice(0,7)).filter(Boolean))].sort().reverse();
+  const months=[...new Set([...S.qc,...(S.qcNo||[])].map(q=>(q.date||"").slice(0,7)).filter(Boolean))].sort().reverse();
   if(S.qcMonth===undefined)S.qcMonth=months.includes(todayISO().slice(0,7))?todayISO().slice(0,7):(months[0]||"");
   const list=S.qc.filter(q=>!S.qcMonth||(q.date||"").startsWith(S.qcMonth)).sort((a,b)=>(b.date||"").localeCompare(a.date||""));
   const mName=m=>new Date(m+"-15T12:00:00").toLocaleDateString("en-GB",{month:"long",year:"numeric"});
@@ -632,11 +636,14 @@ function renderQC(){
     ${S.privateFiles?`<small>Save the report, then open Attachments on its card.</small>`:`<label class="fl">Photos or files (optional)<input type="file" id="q_files" multiple accept="image/*,application/pdf"></label>`}
     <label class="fl full">Note (optional, highlights the report in yellow)<input id="q_note" placeholder="e.g. Packing done in Halat, not at LPH"></label>
     <label class="fl full">Paste the QC report here, as you received it<textarea id="q_raw" rows="7" placeholder="WFP School Snacks Project – Raw Material Inspection&#10;* Product: …&#10;* Quantity inspected: …&#10;Decision: …"></textarea></label>
-    <div class="full bar"><button class="btn" type="submit" id="q_btn">Save report</button><button class="btn ghost" type="button" id="q_cancel" hidden>Cancel edit</button><span class="status-line" id="q_stat">One report per distribution day. Items sent for the same day are added to that day's report.</span></div>
+    <div class="full bar"><button class="btn" type="submit" id="q_btn">Save report</button><button class="btn ghost" type="button" id="q_noqc" title="There was no QC on this distribution date: it will not count as missing">No QC this day</button><button class="btn ghost" type="button" id="q_cancel" hidden>Cancel edit</button><span class="status-line" id="q_stat">One report per distribution day. Items sent for the same day are added to that day's report.</span></div>
   </form>`;
-  if(!list.length&&S.qc.length)return html+`<div class="bar">${mSel}</div><div class="empty">No QC reports in this month.</div>`;
+  const noList=(S.qcNo||[]).filter(q=>!S.qcMonth||(q.date||"").startsWith(S.qcMonth)).sort((a,b)=>(b.date||"").localeCompare(a.date||""));
+  const noHtml=noList.length?`<section class="card"><h3 style="margin:0 0 6px">No QC this day (${noList.length})</h3>${noList.map(q=>`<div class="bar" style="justify-content:space-between"><span><b>${esc(dayName(q.date))}</b> · No QC this day${q.why?" · "+esc(q.why):""}</span><button class="chip" type="button" data-unnoqc="${esc(q._id)}">Undo</button></div>`).join("")}</section>`:"";
+  if(!list.length&&(S.qc.length||noList.length))return html+`<div class="bar">${mSel}</div>${noHtml}<div class="empty">No QC reports in this month.</div>`;
   if(!list.length)return html+`<div class="empty">No QC reports yet. Pick the distribution date, paste the report and press Save report.</div>`;
-  html+=`<div class="bar">${mSel}<span class="meta">${list.length} reports</span><button class="btn ghost" id="xlsQc" type="button">Download Excel</button><button class="btn ghost" id="wordQc" type="button">Download Word (with photos)</button></div>`;
+  html+=`<div class="bar">${mSel}<span class="meta">${list.length} reports${noList.length?` · ${noList.length} days without QC`:""}</span><button class="btn ghost" id="xlsQc" type="button">Download Excel</button><button class="btn ghost" id="wordQc" type="button">Download Word (with photos)</button></div>`;
+  html+=noHtml;
   list.forEach(q=>{const its=qcItems(q);
     const prods=qcDist(q.date)||[...new Set(its.map(it=>it.product).filter(Boolean))].join(" + ");
     html+=`<details class="card qc-day" data-qcopen="${esc(q._id)}"${S.qcOpen&&S.qcOpen.has(q._id)?" open":""}${q.flag?' style="border:2px solid #e0a800;background:var(--wait-soft)"':""}><summary style="cursor:pointer;padding:4px 0"><b>${esc(dayName(q.date))}</b>${prods?` · Distributed: <b>${esc(prods)}</b>`:""}${q.flag?" · ⚠":""}</summary><div class="bar" style="justify-content:space-between"><div><h3 style="margin:0">HAND · SMP – School Meals Program – Raw Material Inspection${prods?" – "+esc(prods):""}</h3><div class="meta">Distribution: <b>${esc(dayName(q.date))}</b>${q.pack?` · Packing: ${esc(dayName(q.pack))}`:""}</div></div><span><button class="chip" data-wordqc="${q._id}">📄 Word</button> <button class="chip" data-editqc="${q._id}">✏️ Edit</button>${attachmentButton("qc",q._id,"Attachments")}</span></div>
@@ -664,15 +671,22 @@ async function qcSubmit(){
     items.forEach(it=>{if(it.extra){delete it.extra["Packing Date"];delete it.extra["Packing date"]}});
     if(S.editQc){const old=S.qc.find(x=>x._id===S.editQc)||{};
       const rec={date,pack:pack||old.pack||"",decision:qdec,note:qnote,flag:!!qnote,items,raw,files:[...(old.files||[]),...ids],ftypes:[...(old.ftypes||[]),...types],at:old.at||now,editedAt:now};
-      const tgt=S.qc.find(x=>x._id===date&&x._id!==S.editQc);
+      const tgt=S.qc.find(x=>x._id===date&&x._id!==S.editQc),tgtNo=!tgt&&S.editQc!==date?qcNoDay(date):null;
       if(tgt){rec.items=[...qcItems(tgt),...items];rec.raw=[tgt.raw,raw].filter(Boolean).join("\n\n----\n\n");rec.files=[...(tgt.files||[]),...rec.files];rec.ftypes=[...(tgt.ftypes||[]),...rec.ftypes]}
-      if(S.db.saveQc)await S.db.saveQc(date,rec,S.editQc===date?old:tgt,S.editQc,old);
+      if(S.db.saveQc)await S.db.saveQc(date,rec,S.editQc===date?old:(tgt||tgtNo),S.editQc,old);
       else{await col.doc(date).set(rec);if(S.editQc!==date)await col.doc(S.editQc).delete()}
       qcReset();toast("Changes saved")}
     else{const ex=S.qc.find(x=>x._id===date);
       const rec=ex?{date,items:[...qcItems(ex),...items],raw:[ex.raw,raw].filter(Boolean).join("\n\n----\n\n"),files:[...(ex.files||[]),...ids],ftypes:[...(ex.ftypes||[]),...types],pack:ex.pack||pack,decision:[ex.decision,qdec].filter(Boolean).join(" | "),note:[ex.note,qnote].filter(Boolean).join(" | "),flag:!!(ex.note||qnote),at:ex.at||now,editedAt:now}:{date,pack,decision:qdec,note:qnote,flag:!!qnote,items,raw,files:ids,ftypes:types,at:now};
-      if(S.db.saveQc)await S.db.saveQc(date,rec,ex);else await col.doc(date).set(rec);qcReset();toast(ex?`Added to the ${date} report`:"QC report saved")}
+      if(S.db.saveQc)await S.db.saveQc(date,rec,ex||(S.qcNo||[]).find(x=>x._id===date));else await col.doc(date).set(rec);qcReset();toast(ex?`Added to the ${date} report`:"QC report saved")}
   }catch(err){stat.textContent="Not saved: "+(err.message||err.code)}
+  btn.disabled=false}
+async function qcNoSave(btn){const date=$("#q_date").value,why=($("#q_note")||{value:""}).value.trim();if(!date){toast("Pick the distribution date");return}
+  if(S.qc.some(q=>q._id===date||q.date===date)){toast("This date already has a QC report");return}
+  if(qcNoDay(date)){toast("Already marked: No QC this day");return}
+  btn.disabled=true;try{const rec={date,noqc:true,why,items:[],at:new Date().toISOString()};
+    if(S.db.saveQc)await S.db.saveQc(date,rec,null);else await S.db.collection("qc").doc(date).set(rec);
+    qcReset();toast("Saved: No QC on "+date)}catch(err){toast("Not saved: "+(err.message||err.code))}
   btn.disabled=false}
 /* Until 30 Nov 2026 the return was calculated (received - waybill kg). From 1 Dec 2026 it is typed by hand; old days stay as they were. */
 const WT_MANUAL_FROM="2026-12-01";
@@ -982,10 +996,10 @@ function xSet(x,ref,v){const col=ref.match(/[A-Z]+/)[0],row=ref.match(/\d+/)[0];
   const out=cells.map(c=>{const cc=c.match(/r="([A-Z]+)/)[1];if(!done&&colN(cc)>colN(col)){done=true;return ins+c}return c});if(!done)out.push(ins);
   return x.replace(rre,(a,b,_,e)=>b+out.join("")+e)}
 const GRN_RE={AP:/apple/i,BA:/banana/i,PE:/pear/i,CA:/carrot/i,CU:/cucumber/i,MI:/milk/i,PN:/peanut/i,MN:/raw nuts|mixed nuts|mix of raw/i,KK:/kaak|plain brioche/i,BC:/coco|raisin/i,BD:/dates? brioche|brioche[^,]*date/i,GP:/plum|janerik/i,PL:/plum/i,NE:/nectarine/i};
-function grnRows(d,c){const qc=S.qc.find(q=>q.date===d),sat=new Date(d+"T12:00:00").getDay()===6,iss=` See Issues ${d.slice(8)}/${d.slice(5,7)}.`;
+function grnRows(d,c){const qc=S.qc.find(q=>q.date===d),noqc=qcNoDay(d),sat=new Date(d+"T12:00:00").getDay()===6,iss=` See Issues ${d.slice(8)}/${d.slice(5,7)}.`;
   const ret={},pcs={},why={};pomRets([d]).forEach(x=>{const i=PO_LINES.findIndex(l=>l[1]===x.item);ret[i]=r2((ret[i]||0)+x.q);if(x.pcs)pcs[i]=(pcs[i]||0)+x.pcs;(why[i]=why[i]||[]).push(x.school+" "+(x.pcs||x.q))});
   return c.lines.map((l,i)=>({l,i})).filter(({l})=>l.q).map(({l,i})=>{const k=l.code,rq=ret[i]||0,svc=i>=14;
-    let dec="Completed";if(!svc){const it=qc?qcItems(qc).filter(t=>GRN_RE[k]&&GRN_RE[k].test(t.product||"")):[];dec=it.length?[...new Set(it.map(t=>t.decision||qc.decision||""))].join(" / "):!qc?(sat?"No QC (Saturday)":"No QC report"):"Not in the QC report"}
+    let dec="Completed";if(!svc){const it=qc?qcItems(qc).filter(t=>GRN_RE[k]&&GRN_RE[k].test(t.product||"")):[];dec=it.length?[...new Set(it.map(t=>t.decision||qc.decision||""))].join(" / "):!qc?(noqc?"No QC this day":sat?"No QC (Saturday)":"No QC report"):"Not in the QC report"}
     const rem=!rq?"":svc?`Not delivered: ${rq} ${l.u==="kgfv"?"kg of F&V":l.u==="fvpc"?"F&V pieces":"parcels"}, not to be charged (${why[i].join(", ")}).${iss}`
       :`Returned to supplier: ${pcs[i]||rq} pcs${l.u==="kg"?" ("+rq+" kg)":""}, not delivered (${why[i].join(" pcs, ")} pcs).${iss}`;
     return {desc:POF.desc[i]||PO_LINES[i][1],q:l.q,unit:POF.unit[i],rec:r2(l.q-rq),dec,ok:!/reject/i.test(dec),rem}})}
@@ -1148,7 +1162,7 @@ async function weekBackup(btn){
     // Photos as files
     let pn=0;for(const i of wIss)for(const file of await recordFiles("issue",i)){try{const blob=await attachmentBlob(file);pn++;const ext=(blob.type.split("/")[1]||"jpg").replace("jpeg","jpg").split(";")[0];zip.file(`photos/${i.date}_${(CERD[i.school]||"general")}_${pn}.${ext}`,blob)}catch(e){}}
     // Full data of the whole system (to restore everything)
-    zip.file("full_system_data_"+todayISO()+".json",JSON.stringify({exported:new Date().toISOString(),week:[ws,we],schools:S.schools,drivers:S.drivers,days:S.days,waybills:S.wb,issues:S.issues,weights:S.weights,qc:S.qc,hygiene:S.hyg,subs:S.subs,po:S.po},null,1));
+    zip.file("full_system_data_"+todayISO()+".json",JSON.stringify({exported:new Date().toISOString(),week:[ws,we],schools:S.schools,drivers:S.drivers,days:S.days,waybills:S.wb,issues:S.issues,weights:S.weights,qc:[...S.qc,...(S.qcNo||[])],hygiene:S.hyg,subs:S.subs,po:S.po},null,1));
     btn.textContent="Zipping…";
     const out=await zip.generateAsync({type:"uint8array",compression:"DEFLATE"});
     await S.downloads.save({filename:"Taanayel_Backup_Week_"+tag+".zip",data:out});toast("Backup ready");try{localStorage.setItem(bkKey(),"1")}catch(_){}render();
@@ -1284,7 +1298,7 @@ function renderToday(){
   ${card("iss",iss?"bad":"ok",iss,"open issues","")}
   ${card("wt",!wt.length?"":wtLeft?"warn":"ok",!wt.length?"—":wtLeft?wtLeft:"✓",ld?"Weights today · for "+esc(short(ld)):"Weights today",!ld?"no loading today":!wt.length?"no fruits or vegetables":wtLeft?"items without received weight":"all weights filled")}
   ${card("hyg",hk.left===0?"ok":hyIs?"bad":"",hk.left===0?"✓":(18-hk.left)+"/18","Hygiene Checklist today",hk.no?hk.no+" No":hk.left===0?"filled":hyIs?"not filled yet · loading for "+short(ld):"no loading today")}
-  ${(sat=>card("qc",qc||sat?"ok":"warn",qc?"✓":sat?"—":"—","QC Report · "+esc(short(d)),qc?"available":sat?"not needed (Saturday)":"no report"))(new Date(d+"T12:00:00").getDay()===6)}
+  ${((sat,no)=>card("qc",qc||sat||no?"ok":"warn",qc?"✓":"—","QC Report · "+esc(short(d)),qc?"available":no?"No QC this day":sat?"not needed (Saturday)":"no report"))(new Date(d+"T12:00:00").getDay()===6,!!qcNoDay(d))}
   </div>`}
 
 /* ---------- HYGIENE ---------- */
@@ -1410,7 +1424,7 @@ function repData(m,pi){
   const st={paper:[0,0,0],qp:[0,0,0],qr:[0,0,0],ap:[0,0,0],aq:[0,0,0]},out=[];let req={paper:0,qp:0,qr:0,ap:0,aq:0};
   days.forEach(d=>dayRows(d).forEach(r=>{const s=S.schools[r.id],x=rec(d,r.id);if(x.cancel)return;const sn=s.type==="snack",ag=sn&&(r.alg||0)>0,miss=[];
     const P=(k,v,lbl)=>{req[k]++;const i=v==="got"||v==="done"?0:v==="lost"||v==="no"?2:1;st[k][i]++;if(i)miss.push(lbl+(i===2?(k==="qr"||k==="aq"?" missing":" lost"):" pending"))};
-    P("paper",x.paper||"wait","Handwritten waybill");if(sn){P("qp",x.qp||"wait","Scan waybill paper");P("qr",x.qr||"wait","QR scan")}if(ag){P("ap",x.ap||"wait","Allergy waybill");P("aq",x.aq||"wait","Allergy QR scan")}
+    P("paper",x.paper||"wait","Handwritten waybill");if(sn){P("qp",x.qp||"wait","Scan waybill paper");if(x.qr!=="zero")P("qr",x.qr||"wait","QR scan")}if(ag){P("ap",x.ap||"wait","Allergy waybill");if(x.aq!=="zero")P("aq",x.aq||"wait","Allergy QR scan")}
     if(miss.length)out.push([repD(d),repNm(r.id),sn?"Snack":"Nearby",s.am||"",miss.join("; ")])}));
   const pc=(a,n)=>n?Math.round(a/n*1000)/10+"%":"-";
   R.wb={st,req,out};
@@ -1440,8 +1454,8 @@ function repData(m,pi){
   // QC
   const qcs=S.qc.filter(q=>inR(q.date)).sort((x,y)=>(x.date||"").localeCompare(y.date||""));const qr=[];
   qcs.forEach(q=>qcItems(q).forEach(i=>qr.push([repD(q.date),q.pack?String(q.pack):"",i.product||"",i.qty!=null&&i.qty!==""?i.qty+" "+(i.unit||""):"",i.weight!=null&&i.weight!==""?i.weight+" "+(i.wunit||""):"",i.exp||"",i.result||"",i.decision||q.decision||""])));
-  const qMiss=days.filter(d=>new Date(d+"T12:00:00").getDay()!==6&&!S.qc.some(q=>q.date===d));R.qMiss=qMiss;
-  R.secs.push({k:"qc",title:"Quality control (raw material inspection)",intro:qcs.length+" QC reports ("+qr.length+" items inspected)"+(qr.filter(r=>/reject/i.test(r[7])).length?" · "+qr.filter(r=>/reject/i.test(r[7])).length+" rejected":"")+". "+(qMiss.length?"No QC report for: "+qMiss.map(repD).join(", ")+".":"Every delivery day has a QC report ✓ (Saturday has no QC: distribution only, no packing)")+(qcs.filter(q=>q.flag).length?" Flagged: "+qcs.filter(q=>q.flag).map(q=>repD(q.date)+" ("+(q.note||"")+")").join("; "):""),
+  const qMiss=days.filter(d=>new Date(d+"T12:00:00").getDay()!==6&&!S.qc.some(q=>q.date===d)&&!qcNoDay(d));R.qMiss=qMiss;const qNo=days.filter(d=>!S.qc.some(q=>q.date===d)&&qcNoDay(d));R.qNo=qNo;
+  R.secs.push({k:"qc",title:"Quality control (raw material inspection)",intro:qcs.length+" QC reports ("+qr.length+" items inspected)"+(qr.filter(r=>/reject/i.test(r[7])).length?" · "+qr.filter(r=>/reject/i.test(r[7])).length+" rejected":"")+". "+(qMiss.length?"No QC report for: "+qMiss.map(repD).join(", ")+".":"Every delivery day has a QC report ✓ (Saturday has no QC: distribution only, no packing)")+(qNo.length?" No QC this day: "+qNo.map(repD).join(", ")+".":"")+(qcs.filter(q=>q.flag).length?" Flagged: "+qcs.filter(q=>q.flag).map(q=>repD(q.date)+" ("+(q.note||"")+")").join("; "):""),
     cols:[["Dist. date",10],["Packing",9],["Product",18],["Qty insp.",9],["Weight",8],["Expiry",10],["Findings / defects",22],["Decision",14]],rows:qr});
   // weights
   const wr=[],wMiss=[];days.forEach(d=>{let rows=[];try{rows=wtRows(d)}catch(_){}rows.forEach(w=>{if(w.in===""&&w.pcs>=500)wMiss.push(repD(d)+" "+w.name);wr.push([repD(d),w.name,w.pcs,w.exp??"",w.in,w.in!==""&&w.exp!=null?r2(w.in-w.exp):"",w.ret??"",w.note||""])})});R.wMiss=wMiss;
@@ -1726,6 +1740,8 @@ document.addEventListener("click",async e=>{
   if(t.id==="q_cancel"){qcReset();return}
   const eq=t.closest("[data-editqc]");if(eq){const q=S.qc.find(x=>x._id===eq.dataset.editqc);if(!q)return;qcReset();S.editQc=q._id;$("#q_raw").value=q.raw||"";$("#q_note").value=q.note||"";$("#q_date").value=q.date||todayISO();$("#q_btn").textContent="Save changes";$("#q_cancel").hidden=false;$("#q_stat").textContent="Change the date or the text, then save. The text is read again.";$("#qcForm").scrollIntoView({behavior:"smooth"});return}
   const wq=t.closest("[data-wordqc]");if(wq){qcWord(wq,wq.dataset.wordqc);return}
+  const uq=t.closest("[data-unnoqc]");if(uq){uq.disabled=true;S.db.collection("qc").doc(uq.dataset.unnoqc).delete().then(()=>toast("Removed: the day counts as a QC day again")).catch(err=>{uq.disabled=false;toast("Not saved: "+(err.message||err.code))});return}
+  if(t.id==="q_noqc"){qcNoSave(t);return}
   if(t.id==="wordQc"){qcWord(t,null);return}
   if(t.id==="xlsQc"){const rows=[["HAND – SMP – School Meals Program – Raw Material Inspection"],[],["Distribution date","Packing date","#","Product","Qty inspected","Unit","Production date","Expiry date","Avg weight","Weight unit","Inspection result","Decision","Other details","Note"]];S.qc.filter(q=>!S.qcMonth||(q.date||"").startsWith(S.qcMonth)).sort((a,b)=>(a.date||"").localeCompare(b.date||"")).forEach(q=>qcItems(q).forEach((it,i)=>rows.push([q.date,q.pack||"",i+1,it.product,it.qty,it.unit,it.prod,it.exp,it.weight,it.wunit,it.result,it.decision||q.decision||"",Object.entries(it.extra||{}).map(([k,v])=>k+": "+v).join("; "),q.note||""])));const r2s=[["Distribution date","Packing date","#","Product","Criteria","Result"]];S.qc.filter(q=>qcNew(q)&&(!S.qcMonth||(q.date||"").startsWith(S.qcMonth))).sort((a,b)=>(a.date||"").localeCompare(b.date||"")).forEach(q=>qcItems(q).forEach((it,i)=>qcRows(it).forEach(([k,r,v])=>r2s.push([q.date,q.pack||"",i+1,it.product,k,v]))));exportXLSX("QC_Reports_"+(S.qcMonth||"all")+".xlsx",r2s.length>1?[["QC reports",rows],["QC form (from 11 Nov)",r2s]]:[["QC reports",rows]],true);return}
   if(t.id==="xlsWtDay"){const d=t.dataset.d,rows=[["Date","Item","Pieces","Waybill kg","Received kg","Returned to supplier kg","Note"]];wtRows(d).forEach(r=>rows.push([d,r.name,r.pcs,r.exp??"",r.in,r.ret,r.note]));exportXLSX("FV_Weights_"+d+".xlsx",[["Weights "+d,rows]],true);return}
@@ -1799,7 +1815,7 @@ render();
   sub("waybills",s=>{S.wb={};s.docs.forEach(d=>S.wb[d.id]=d.data())});
   if(S.pages||S.full)sub("issues",s=>{S.issues=s.docs.map(d=>Object.assign({_id:d.id},d.data()))});
   if(S.pages||S.full)sub("settings",s=>{const d=s.docs.find(x=>x.id==="po");if(d)S.po=Object.assign({ppk:{}},d.data())});
-  if(S.pages||S.full)sub("qc",s=>{S.qc=s.docs.map(d=>Object.assign({_id:d.id},d.data()))});
+  if(S.pages||S.full)sub("qc",s=>{const all=s.docs.map(d=>Object.assign({_id:d.id},d.data()));S.qc=all.filter(q=>!q.noqc);S.qcNo=all.filter(q=>q.noqc)});
   if(S.pages||S.full)sub("weights",s=>{S.weights=s.docs.map(d=>Object.assign({_id:d.id},d.data()))});
   sub("subs",s=>{S.subs={};s.docs.forEach(d=>S.subs[d.id]=d.data())});
   if(S.pages||S.full)sub("hygiene",s=>{const m={};s.docs.forEach(x=>{hyHas[x.id]=1;m[x.id]=hyPend[x.id]>0&&S.hyg[x.id]?S.hyg[x.id]:x.data()});Object.keys(hyPend).forEach(k=>{if(hyPend[k]>0&&S.hyg[k]&&!m[k])m[k]=S.hyg[k]});S.hyg=m});
