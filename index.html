@@ -309,7 +309,7 @@ function renderWB(){
   if(!days.length){return `<div class="empty">No days yet. Each day is added from the supplier order.</div>`}
   if(!S.day||!S.days[S.day]){const t=todayISO();S.day=days.filter(d=>d<=t).pop()||days[0]}
   const rows=dayRows(S.day);
-  if(S.days[S.day]?.holiday)return `<div class="wb-top">${navHTML(days)}</div><section class="card" style="border:2px solid var(--wait);text-align:center"><h3 style="margin:6px 0">🇱🇧 ${esc(dayName(S.day))}: Holiday</h3><p class="status-line">${esc(S.days[S.day].holiday)}. No delivery, no waybills, no scans.</p></section>`;
+  if(S.days[S.day]?.holiday)return `<div class="wb-top">${navHTML(days)}</div><section class="card" style="border:2px solid var(--wait);text-align:center"><h3 style="margin:6px 0">🇱🇧 ${esc(dayName(S.day))}: Holiday</h3><p class="status-line">${esc(S.days[S.day].holiday)}. No delivery, no waybills, no scans.</p>${S.days[S.day].note?`<div class="flag" style="margin-top:10px;white-space:pre-line;text-align:left"><b>📝 Note on this day:</b>\n${esc(S.days[S.day].note)}</div>`:""}</section>`;
   let need=0,got=0,lost=0,qrMiss=0,qpMiss=0;
   rows.forEach(r=>{const s=S.schools[r.id],x=rec(S.day,r.id);need++;if(x.paper==="got")got++;if(x.paper==="lost")lost++;if(s.type==="snack"&&!scOK(x.qr))qrMiss++;if(s.type==="snack"&&x.qp!=="got")qpMiss++;});
   const groups={};rows.forEach(r=>{const g=driverOf(r.id,S.day);(groups[g]=groups[g]||[]).push(r)});
