@@ -484,7 +484,7 @@ function missText(){
 /* ---------- DRIVERS ---------- */
 function renderDrv(){
   if(!S.ready.drivers)return `<div class="empty">Loading…</div>`;
-  const all=Object.entries(S.drivers).sort((a,b)=>(a[1].order??99)-(b[1].order??99)),ks=all.filter(([,d])=>isKit(d)),ds=all.filter(([,d])=>!isKit(d));
+  const all=Object.entries(S.drivers).sort((a,b)=>(a[1].order??99)-(b[1].order??99)),ks=all.filter(([,d])=>isKit(d)),ds=all.filter(([id,d])=>!isKit(d)&&(!ks.length||Object.values(S.schools).some(x=>x.driver===id&&x.type==="snack")));
   if(!all.length)return `<div class="empty">No drivers yet.</div>`;
   const kitV=S.drvList==="kit"&&ks.length;
   const tabs=ks.length?`<div class="bar" role="group" aria-label="Drivers list"><button class="chip" type="button" data-drvlist="snack" aria-pressed="${!kitV}">🍎 Snack drivers (${ds.length})</button><button class="chip" type="button" data-drvlist="kit" aria-pressed="${!!kitV}">🍲 Kitchen drivers → nearby schools (${ks.length} kitchens)</button></div>`:"";
