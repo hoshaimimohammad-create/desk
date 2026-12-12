@@ -244,6 +244,9 @@ function cShow(c){c=(c||"").trim();return c&&!c.split("\n").every(l=>/^((AM|PM):
 function hasAlg(d,id){return S.schools[id]?.type==="snack"&&(rowOf(d,id).alg||0)>0}
 function isMissing(d,id){const s=S.schools[id];const r=rec(d,id);if(r.cancel)return false;if(hasAlg(d,id)&&((r.ap||"wait")!=="got"||!scOK(r.aq)))return true;if((r.paper||"wait")!=="got")return true;if(s&&s.type==="snack"&&(!scOK(r.qr)||r.qp!=="got"))return true;return false}
 function driverOf(id,d){const s=S.schools[id],b=s&&s.driver&&S.drivers[s.driver]?s.driver:"_none",r=d&&S.subs[d]&&S.subs[d].rep&&S.subs[d].rep[b];return r&&S.drivers[r]?r:b}
+/* Kitchen cards (his ask, 12 Dec) live in the drivers table with kind:"kitchen": kitchen, supervisor, drivers[] and its nearby schools[]. */
+const isKit=d=>!!d&&d.kind==="kitchen";
+const hasKit=()=>Object.values(S.drivers).some(isKit);
 function driverName(did){return did==="_none"?"No driver":(S.drivers[did]?.en||S.drivers[did]?.name||did)}
 const seqOf=id=>S.schools[id]?.seq??99,etaTag=id=>{const e=S.schools[id]?.eta;return e?`<span class="tag eta" dir="ltr">🕒 ${esc(e)}</span>`:""};
 function dayRows(d){return (S.days[d]?.rows||[]).filter(r=>S.schools[r.id]&&!rec(d,r.id).skip)}
@@ -481,10 +484,13 @@ function missText(){
 /* ---------- DRIVERS ---------- */
 function renderDrv(){
   if(!S.ready.drivers)return `<div class="empty">Loading…</div>`;
-  const ds=Object.entries(S.drivers).sort((a,b)=>(a[1].order??99)-(b[1].order??99));
-  if(!ds.length)return `<div class="empty">No drivers yet.</div>`;
+  const all=Object.entries(S.drivers).sort((a,b)=>(a[1].order??99)-(b[1].order??99)),ks=all.filter(([,d])=>isKit(d)),ds=all.filter(([,d])=>!isKit(d));
+  if(!all.length)return `<div class="empty">No drivers yet.</div>`;
+  const kitV=S.drvList==="kit"&&ks.length;
+  const tabs=ks.length?`<div class="bar" role="group" aria-label="Drivers list"><button class="chip" type="button" data-drvlist="snack" aria-pressed="${!kitV}">🍎 Snack drivers (${ds.length})</button><button class="chip" type="button" data-drvlist="kit" aria-pressed="${!!kitV}">🍲 Kitchen drivers → nearby schools (${ks.length} kitchens)</button></div>`:"";
+  if(kitV)return tabs+renderKit(ks);
   const flags=ds.filter(([,d])=>d.flag).length;
-  let html=`${flags?`<div class="flag">${flags} drivers are marked yellow: the name, phone or route does not match between the photos and the drivers list. Check them and fix them here.</div>`:""}
+  let html=`${tabs}${flags?`<div class="flag">${flags} drivers are marked yellow: the name, phone or route does not match between the photos and the drivers list. Check them and fix them here.</div>`:""}
   <input type="search" class="search" id="dq" placeholder="🔍 Search: driver, phone, Area Monitor or school…" value="${esc(S.dq||"")}" autocomplete="off"><div class="bar"><button class="btn" id="xlsAM" type="button">Area Monitors and drivers list (Excel)</button><button class="btn ghost" id="xlsDrv">Download Excel</button><span class="meta" id="dqN"></span></div><p class="status-line">The list is made for ${S.day&&S.days[S.day]?esc(dayName(S.day)):"all schools"} (the day selected on the Waybills page), with the substitute driver if there is one.</p><div class="grid2">`;
   ds.forEach(([id,d])=>{
     const editing=S.editDrv===id;
@@ -494,13 +500,22 @@ function renderDrv(){
       <div class="bar"><button class="btn" data-savedrv="${id}">Save</button><button class="btn ghost" data-canceldrv>Cancel</button></div>`}
     else{const dg=String(d.phone||"").replace(/\D/g,""),pf=dg.length===8?dg.slice(0,2)+"/"+dg.slice(2):(d.phone||"");
       html+=`<div class="dhd"><div class="dnum">${esc(d.order??"")}</div><div class="dwho"><h3>${esc(d.en||d.name)}</h3>${d.en?`<small class="sub">${esc(d.name)}</small>`:""}${dg?`<a class="phone dtel" href="tel:${esc(dg)}">📞 ${esc(pf)}</a>`:""}</div><button class="chip" data-editdrv="${id}">Edit</button></div>${d.note?`<div class="flag" style="${d.flag?"":"background:var(--wait-soft);color:var(--muted)"}">${esc(d.note)}</div>`:""}`}
-    const sch=Object.entries(S.schools).filter(([,s])=>s.driver===id).sort((a,b)=>((a[1].seq??99)-(b[1].seq??99))||(a[1].type===b[1].type?0:a[1].type==="snack"?-1:1)||a[1].name.localeCompare(b[1].name,"ar"));
+    const sch=Object.entries(S.schools).filter(([,s])=>s.driver===id&&(!ks.length||s.type==="snack")).sort((a,b)=>((a[1].seq??99)-(b[1].seq??99))||(a[1].type===b[1].type?0:a[1].type==="snack"?-1:1)||a[1].name.localeCompare(b[1].name,"ar"));
     const nS=sch.filter(([,s])=>s.type==="snack").length,nN=sch.length-nS;
     html+=`<div class="dmeta">${sch.length} schools${nS?` · <span class="dot snack"></span>${nS} snack`:""}${nN?` · <span class="dot"></span>${nN} nearby`:""}</div>
     <ul class="dl">${sch.map(([sid,s])=>`<li data-ls="${esc((s.name+" "+(s.en||"")+" "+(CERD[sid]||"")+" "+(s.am||"")).toLowerCase())}"><div class="sn"><span class="dot ${esc(s.type)}" title="${s.type==="snack"?"Snack":"Nearby"}"></span><span>${esc(s.name)}</span>${etaTag(sid)}</div>${editing?`<select data-move="${sid}" aria-label="Move to another driver" class="chip dmove">${ds.map(([o,od])=>`<option value="${o}" ${o===id?"selected":""}>${esc(od.en||od.name)}</option>`).join("")}</select>`:s.am?`<small class="am">${esc(s.am)}</small>`:""}</li>`).join("")}</ul></article>`;
   });
   return html+`</div>`;
 }
+function renderKit(ks){
+  let html=`<input type="search" class="search" id="dq" placeholder="🔍 Search: kitchen, supervisor, driver, Area Monitor or school…" value="${esc(S.dq||"")}" autocomplete="off"><div class="bar"><span class="meta" id="dqN"></span></div><p class="status-line">Each kitchen: the kitchen supervisor, the driver(s) taking the meals from the kitchen to the nearby schools, and each school's Area Monitor.</p><div class="grid2">`;
+  ks.forEach(([id,k])=>{const editing=S.editDrv===id,dr=k.drivers||[],sch=(k.schools||[]).filter(sid=>S.schools[sid]);
+    html+=`<article class="card" data-ds="${esc([k.en,k.name,k.supervisor,...dr].join(" ").toLowerCase())}">`;
+    if(editing)html+=`<label class="fl">Kitchen (English)<input id="e_en" value="${esc(k.en||"")}"></label><label class="fl">Kitchen (عربي)<input id="e_name" value="${esc(k.name||"")}"></label><label class="fl">Kitchen supervisor<input id="k_sup" value="${esc(k.supervisor||"")}"></label><label class="fl">Driver(s) · one per line, phone after the name if you have it<textarea id="k_drv" rows="3">${esc(dr.join("\n"))}</textarea></label><label class="fl">Note<textarea id="e_note" rows="2">${esc(k.note||"")}</textarea></label><div class="bar"><button class="btn" data-savedrv="${id}">Save</button><button class="btn ghost" data-canceldrv>Cancel</button></div>`;
+    else html+=`<div class="dhd"><div class="dnum">🍲</div><div class="dwho"><h3>${esc(k.en||k.name)}</h3>${k.en?`<small class="sub">${esc(k.name||"")}</small>`:""}</div><button class="chip" data-editdrv="${id}">Edit</button></div>
+    <div class="dmeta"><b>Kitchen supervisor:</b> ${esc(k.supervisor||"—")}</div><div class="dmeta"><b>Driver${dr.length>1?"s":""} (kitchen → schools):</b> ${dr.length?dr.map(esc).join(" · "):"—"}</div>${k.note?`<div class="flag" style="background:var(--wait-soft);color:var(--muted)">${esc(k.note)}</div>`:""}`;
+    html+=`<div class="dmeta">${sch.length} nearby schools</div><ul class="dl">${sch.map(sid=>{const s=S.schools[sid];return `<li data-ls="${esc((s.name+" "+(s.en||"")+" "+(s.am||"")).toLowerCase())}"><div class="sn"><span class="dot"></span><span>${esc(s.name)}</span></div>${s.am?`<small class="am">${esc(s.am)}</small>`:""}</li>`}).join("")}</ul></article>`});
+  return html+`</div>`}
 
 /* ---------- ISSUES ---------- */
 function schoolOptions(sel){return `<option value="">All schools / not one school</option>`+Object.entries(S.schools).sort((a,b)=>(a[1].en||a[1].name).localeCompare(b[1].en||b[1].name)).map(([id,s])=>`<option value="${id}" ${id===sel?"selected":""}>${esc(s.en||s.name)} · ${esc(s.name)} (CERD ${esc(CERD[id]||id)})</option>`).join("")}
@@ -1220,9 +1235,9 @@ async function drvXls(){
   const thin={style:"thin",color:{argb:"FFB0B8BE"}},bd={top:thin,left:thin,bottom:thin,right:thin};
   ws.mergeCells("A1:F1");const t=ws.getCell("A1");t.value="Drivers and schools · "+new Date().toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"});t.font={bold:true,size:14};
   const h=ws.addRow(["#","Arrival","School (Arabic)","School (English)","Type","Area Monitor"]);h.eachCell(c=>{c.font={bold:true,color:{argb:"FFFFFFFF"}};c.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF18232B"}};c.border=bd;c.alignment={vertical:"middle",horizontal:"center"}});
-  const ds=Object.entries(S.drivers).sort((a,b)=>(a[1].order??99)-(b[1].order??99));
+  const ds=Object.entries(S.drivers).filter(([,d])=>!isKit(d)).sort((a,b)=>(a[1].order??99)-(b[1].order??99));
   ds.forEach(([id,d],k)=>{const [dk,lt]=PAL[k%PAL.length];
-    const sch=Object.entries(S.schools).filter(([,s])=>s.driver===id).sort((a,b)=>(a[1].seq??99)-(b[1].seq??99));
+    const sch=Object.entries(S.schools).filter(([,s])=>s.driver===id&&(!hasKit()||s.type==="snack")).sort((a,b)=>(a[1].seq??99)-(b[1].seq??99));
     ws.addRow([]);
     const nS=sch.filter(([,s])=>s.type==="snack").length,nN=sch.length-nS;
     const r=ws.addRow([`${d.order??k+1}. ${d.en||d.name}  (${d.name})   📞 ${phoneF(d.phone)}   ·   ${sch.length} schools: ${nS} Snack, ${nN} Nearby`]);
@@ -1248,7 +1263,7 @@ function subBar(g,list){
   if(g==="_none")return "";const d=S.day,rep=(S.subs[d]||{}).rep||{};
   const from=Object.keys(rep).filter(a=>rep[a]===g&&S.drivers[a]);
   const own=list.some(r=>baseDrv(r.id)===g);
-  return `<div class="sub-bar">${from.map(a=>`<span class="flag">Substitute for ${esc(driverName(a))} today only <button class="chip" type="button" data-unsub="${esc(a)}">Undo</button></span>`).join("")}${own?`<select class="chip" data-subday="${g}" aria-label="Substitute driver for this day"><option value="">🔁 Substitute driver for this day only…</option>${Object.entries(S.drivers).filter(([o])=>o!==g).sort((a,b)=>(a[1].order??99)-(b[1].order??99)).map(([o,od])=>`<option value="${o}">${esc(od.en||od.name)}</option>`).join("")}</select>`:""}</div>`}
+  return `<div class="sub-bar">${from.map(a=>`<span class="flag">Substitute for ${esc(driverName(a))} today only <button class="chip" type="button" data-unsub="${esc(a)}">Undo</button></span>`).join("")}${own?`<select class="chip" data-subday="${g}" aria-label="Substitute driver for this day"><option value="">🔁 Substitute driver for this day only…</option>${Object.entries(S.drivers).filter(([o,od])=>o!==g&&!isKit(od)).sort((a,b)=>(a[1].order??99)-(b[1].order??99)).map(([o,od])=>`<option value="${o}">${esc(od.en||od.name)}</option>`).join("")}</select>`:""}</div>`}
 function scanMissing(){
   const t=todayISO(),out=[];
   sortedDays().filter(d=>d<=t).forEach(d=>dayRows(d).forEach(r=>{const s=S.schools[r.id];if(s.type!=="snack")return;const x=rec(d,r.id);if(x.cancel)return;
@@ -1759,8 +1774,9 @@ document.addEventListener("click",async e=>{
   if(t.id==="xlsIss"){const rows=[["Date","School","CERD","Type","Issue","Action taken / solution","Follow-up by","Status","Photos"]];try{for(const i of S.issues)rows.push([i.date,S.schools[i.school]?.en||S.schools[i.school]?.name||"General",i.school?(CERD[i.school]||i.school):"",i.type,i.text,i.fix||"",i.owner,i.status==="closed"?"Closed":"Open",(await recordFiles("issue",i)).length]);exportXLSX("Issues_Log.xlsx",[["Issues",rows]],true)}catch(e){toast("Not downloaded: "+(e.message||e.code))}return}
   if(t.id==="xlsWt"){const rows=[["Date","Item","Waybill kg","Received kg","Returned to supplier kg","Note"]];S.weights.slice().sort((a,b)=>a.date.localeCompare(b.date)).forEach(w=>{const x=w.code?wtRows(w.date).find(r=>r.k===w.code):null;rows.push([w.date,w.item,x&&x.exp!=null?x.exp:"",w.in??"",x?x.ret:"",w.note||""])});exportXLSX("FV_Weights_Waste_Returns.xlsx",[["Weights",rows]],true);return}
   const ed=t.closest("[data-editdrv]");if(ed){if(!canEditTab("drv"))return;S.editDrv=ed.dataset.editdrv;render();return}
+  const dl=t.closest("[data-drvlist]");if(dl){S.drvList=dl.dataset.drvlist;S.editDrv=null;render();return}
   if(t.closest("[data-canceldrv]")){S.editDrv=null;render();return}
-  const sv=t.closest("[data-savedrv]");if(sv){const id=sv.dataset.savedrv;const patch={en:$("#e_en").value.trim(),name:$("#e_name").value.trim(),phone:$("#e_phone").value.trim(),note:$("#e_note").value.trim(),flag:$("#e_flag").checked};Object.assign(S.drivers[id],patch);S.editDrv=null;render();if(S.db)S.db.collection("drivers").doc(id).update(patch).then(()=>toast("Saved")).catch(()=>toast("Not saved"));return}
+  const sv=t.closest("[data-savedrv]");if(sv){const id=sv.dataset.savedrv;const patch=isKit(S.drivers[id])?{en:$("#e_en").value.trim(),name:$("#e_name").value.trim(),supervisor:$("#k_sup").value.trim(),drivers:$("#k_drv").value.split("\n").map(x=>x.trim()).filter(Boolean),note:$("#e_note").value.trim()}:{en:$("#e_en").value.trim(),name:$("#e_name").value.trim(),phone:$("#e_phone").value.trim(),note:$("#e_note").value.trim(),flag:$("#e_flag").checked};Object.assign(S.drivers[id],patch);S.editDrv=null;render();if(S.db)S.db.collection("drivers").doc(id).update(patch).then(()=>toast("Saved")).catch(()=>toast("Not saved"));return}
   const ei=t.closest("[data-editiss]");if(ei){const i=S.issues.find(x=>x._id===ei.dataset.editiss);if(!i)return;S.editIss=i._id;
     const setSel=(id,v)=>{const s=$(id);if(v&&![...s.options].some(o=>o.value===v)){const o=document.createElement("option");o.textContent=v;o.value=v;s.appendChild(o)}s.value=v||""};
     $("#i_date").value=i.date||todayISO();$("#i_sq").value="";[...$("#i_school").options].forEach(o=>o.hidden=false);setSel("#i_school",i.school||"");setSel("#i_type",i.type);setSel("#i_owner",i.owner);$("#i_text").value=i.text||"";$("#i_fix").value=i.fix||"";
