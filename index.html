@@ -906,12 +906,14 @@ const ktrW=wk=>((S.ktr||{}).w||{})[wk]||{t:{},rem:{}};
 const ktrPrice=k=>{const v=((S.ktr||{}).price||{})[k];return v===""||v==null||isNaN(+v)?null:+v};
 const sNm=id=>S.schools[id]?.en||S.schools[id]?.name||id;
 function ktrCalc(wk,kit){const W=ktrW(wk),ds=ktrWkDays(wk),kd=S.drivers[kit]||{};
-  const lines=ktrRoutes().filter(r=>!kit||r.kit===kit).map(r=>{const on=ds.filter(d=>((W.t||{})[r.k]||[]).includes(d)),q=on.length,p=ktrPrice(r.k);
-    return Object.assign({},r,{on,q,p,t:p==null?null:q*p,rem:((W.rem||{})[r.k]||"")})}).filter(l=>l.q);
+  const rs=ktrRoutes().filter(r=>!kit||r.kit===kit);
+  /* His rule (13 Dec): one line per trip (route + day), naming ONLY the schools that got meals that day. */
+  const lines=ds.flatMap(d=>rs.filter(r=>((W.t||{})[r.k]||[]).includes(d)).map(r=>{const p=ktrPrice(r.k);return Object.assign({},r,{d,sch:ktrSch(W,r,d),q:1,p,t:p})}));
   const priced=lines.every(l=>l.p!=null),sub=lines.reduce((a,l)=>a+(l.t||0),0),tva=sub*TVA;
   return {wk,kit,ken:kd.en||kd.name||kit||"",ds,lines,trips:lines.reduce((a,l)=>a+l.q,0),priced,sub,tva,total:sub+tva}}
-const ktrDesc=l=>`Transportation of hot meals from ${l.ken} to the nearby schools · Route ${l.k} (${l.sh}): ${(l.schools||[]).map(sNm).join(", ")}`;
-const ktrRem=l=>l.rem||l.on.map(d=>KDAYS[ktrWkDays(wkStart(d)).indexOf(d)]).join(", ");
+const ktrSch=(W,r,d)=>{const x=(((W.s||{})[r.k]||{})[d]);return x?(r.schools||[]).filter(id=>x.includes(id)):(r.schools||[]).slice()};
+const ktrDesc=l=>`Transportation of hot meals from ${l.ken} to: ${l.sch.map(sNm).join(", ")} · Route ${l.k} (${l.sh})`;
+const ktrRem=l=>KDAYS[ktrWkDays(wkStart(l.d)).indexOf(l.d)]+" "+fdate(l.d);
 const ktrLabel=wk=>{const ds=ktrWkDays(wk);return fdate(ds[0])+" to "+fdate(ds[5])};
 function ktrSave(wk,fn){S.ktr=S.ktr||{};S.ktr.w=S.ktr.w||{};const W=S.ktr.w[wk]=Object.assign({t:{},rem:{}},S.ktr.w[wk]||{});fn(W);render();
   if(S.db)S.db.collection("settings").doc("ktr").set(S.ktr).then(()=>toast("Saved")).catch(()=>toast("Not saved"))}
@@ -921,13 +923,14 @@ function renderKTR(){const rs=ktrRoutes(),can=!S.pages?S.full:canEditTab("po");
   const prev=isoOf(new Date(new Date(wk+"T12:00:00").getTime()-7*864e5)),next=isoOf(new Date(new Date(wk+"T12:00:00").getTime()+7*864e5));
   const dis=can?"":" disabled";
   return `<div class="bar"><button class="chip" type="button" data-ktrwk="${prev}"${prev<KTR_FROM?" disabled":""}>‹ Previous week</button><b style="align-self:center">🍲 Week ${esc(ktrLabel(wk))}</b><button class="chip" type="button" data-ktrwk="${next}">Next week ›</button></div>
-  <section class="card"><h3 style="margin:0 0 4px">Trips this week (tick the days each route ran)</h3><p class="status-line" style="margin:0 0 8px">Paid per trip, not per meal. One PO for the whole week. Unit price is per trip (blank until the prices are set).</p>
-  <div style="overflow-x:auto"><table class="sumt" style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left">Route</th><th style="text-align:left">Kitchen · schools</th>${ds.map((d,i)=>`<th>${KDAYS[i]}<br><small>${+d.slice(8)}/${+d.slice(5,7)}</small></th>`).join("")}<th>Trips</th><th>Price / trip $</th><th style="text-align:left">Remarks</th></tr></thead><tbody>
+  <section class="card"><h3 style="margin:0 0 4px">Trips this week (tick the days each route ran)</h3><p class="status-line" style="margin:0 0 8px">Paid per trip, not per meal. One PO per kitchen for the whole week, one line per trip. Press 🏫 under a ticked day to choose the schools served that day (only those go in the PO). Unit price is per trip (blank until the prices are set).</p>
+  <div style="overflow-x:auto"><table class="sumt" style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left">Route</th><th style="text-align:left">Kitchen · schools</th>${ds.map((d,i)=>`<th>${KDAYS[i]}<br><small>${+d.slice(8)}/${+d.slice(5,7)}</small></th>`).join("")}<th>Trips</th><th>Price / trip $</th></tr></thead><tbody>
   ${rs.map(r=>{const on=(W.t||{})[r.k]||[];return `<tr><td><b>${esc(r.k)}</b><br><small>${esc(r.sh)}${r.leave?" · "+esc(r.leave):""}</small></td><td style="text-align:left"><small><b>${esc(r.ken)}</b><br>${esc((r.schools||[]).map(sNm).join(" · "))}</small></td>
-    ${ds.map(d=>`<td><input type="checkbox" data-ktrtick="${esc(r.k)}|${d}"${on.includes(d)?" checked":""}${dis} aria-label="${esc(r.k)} ${d}"></td>`).join("")}
-    <td><b>${on.filter(d=>ds.includes(d)).length||"-"}</b></td><td><input type="number" min="0" step="0.01" inputmode="decimal" style="width:80px" data-ktrprice="${esc(r.k)}" value="${ktrPrice(r.k)??""}" placeholder="—"${dis}></td>
-    <td><input type="text" style="min-width:160px" data-ktrrem="${esc(r.k)}" value="${esc((W.rem||{})[r.k]||"")}" placeholder="e.g. Al Qaa closed Wed"${dis}></td></tr>`}).join("")}
-  <tr><td colspan="2"><b>Total</b></td>${ds.map(d=>`<td><b>${rs.filter(r=>((W.t||{})[r.k]||[]).includes(d)).length||"-"}</b></td>`).join("")}<td><b>${c.trips}</b></td><td></td><td></td></tr></tbody></table></div></section>
+    ${ds.map(d=>{const ed=S.ktrEd===r.k+"|"+d,n=ktrSch(W,r,d).length,N=(r.schools||[]).length;return `<td${ed?' style="outline:2px solid var(--accent,#2a7)"':""}><input type="checkbox" data-ktrtick="${esc(r.k)}|${d}"${on.includes(d)?" checked":""}${dis} aria-label="${esc(r.k)} ${d}">${on.includes(d)?`<br><button class="chip" type="button" data-ktred="${esc(r.k)}|${d}" title="Schools served this day" style="padding:1px 6px;font-size:.75rem${n<N?";background:var(--wait-soft)":""}">${n}/${N} 🏫</button>`:""}</td>`}).join("")}
+    <td><b>${on.filter(d=>ds.includes(d)).length||"-"}</b></td><td><input type="number" min="0" step="0.01" inputmode="decimal" style="width:80px" data-ktrprice="${esc(r.k)}" value="${ktrPrice(r.k)??""}" placeholder="—"${dis}></td></tr>`}).join("")}
+  <tr><td colspan="2"><b>Total</b></td>${ds.map(d=>`<td><b>${rs.filter(r=>((W.t||{})[r.k]||[]).includes(d)).length||"-"}</b></td>`).join("")}<td><b>${c.trips}</b></td><td></td></tr></tbody></table></div>
+  ${(()=>{if(!S.ktrEd)return "";const [ek,ed]=S.ktrEd.split("|"),r=rs.find(x=>x.k===ek);if(!r||!((W.t||{})[ek]||[]).includes(ed))return "";const on=ktrSch(W,r,ed);
+    return `<div class="card" style="margin-top:10px"><b>🏫 ${esc(ek)} (${esc(r.sh)}) · ${esc(dayName(ed))}: schools that got meals this day</b><div class="bar" style="flex-wrap:wrap">${(r.schools||[]).map(id=>`<label class="chip"><input type="checkbox" data-ktrsch="${esc(ek)}|${ed}|${esc(id)}"${on.includes(id)?" checked":""}${dis}> ${esc(sNm(id))}</label>`).join("")}<button class="chip" type="button" data-ktred="">Close</button></div></div>`})()}</section>
   ${(()=>{const kits=[...new Set(rs.map(r=>r.kit))],kit=kits.includes(S.ktrKit)?S.ktrKit:kits[0],k=ktrCalc(wk,kit);S.ktrKit=kit;
     return `<section class="group"><div class="ghead"><h3>📄 One PO per kitchen · week ${esc(ktrLabel(wk))}</h3><span class="meta">${c.trips} trips in all</span></div>
     <div class="bar" role="group" aria-label="Kitchen">${kits.map(id=>{const x=ktrCalc(wk,id);return `<button class="chip" type="button" data-ktrkit="${id}" aria-pressed="${id===kit}">${esc(x.ken)} · ${x.trips} trips</button>`}).join("")}</div>
@@ -1870,6 +1873,9 @@ document.addEventListener("click",async e=>{
   if(t.id==="xlsWt"){const rows=[["Date","Item","Waybill kg","Received kg","Returned to supplier kg","Note"]];S.weights.slice().sort((a,b)=>a.date.localeCompare(b.date)).forEach(w=>{const x=w.code?wtRows(w.date).find(r=>r.k===w.code):null;rows.push([w.date,w.item,x&&x.exp!=null?x.exp:"",w.in??"",x?x.ret:"",w.note||""])});exportXLSX("FV_Weights_Waste_Returns.xlsx",[["Weights",rows]],true);return}
   const ed=t.closest("[data-editdrv]");if(ed){if(!canEditTab("drv"))return;S.editDrv=ed.dataset.editdrv;render();return}
   const tk=t.closest("[data-trkind]");if(tk){S.trKind=tk.dataset.trkind;render();return}
+  const ke=t.closest("[data-ktred]");if(ke){S.ktrEd=S.ktrEd===ke.dataset.ktred?"":ke.dataset.ktred;render();return}
+  const ks2=t.closest("[data-ktrsch]");if(ks2){const [k,d,id]=ks2.dataset.ktrsch.split("|"),on=ks2.checked,r=ktrRoutes().find(x=>x.k===k);if(!r)return;
+    ktrSave(wkStart(d),W=>{const cur=new Set(ktrSch(W,r,d));on?cur.add(id):cur.delete(id);W.s=W.s||{};W.s[k]=Object.assign({},W.s[k]||{},{[d]:(r.schools||[]).filter(x=>cur.has(x))})});return}
   const kk=t.closest("[data-ktrkit]");if(kk){S.ktrKit=kk.dataset.ktrkit;render();return}
   const kw=t.closest("[data-ktrwk]");if(kw){S.ktrWk=kw.dataset.ktrwk;render();return}
   const kd=t.closest("[data-ktrdl]");if(kd){if(!S.pages||canReadTab("tr")){kd.disabled=true;const [w,k]=kd.dataset.ktrdl.split("|");await ktrDownload(w,k);kd.disabled=false}return}
