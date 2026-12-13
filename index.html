@@ -905,11 +905,11 @@ const ktrWkDays=wk=>KDAYS.map((_,i)=>{const x=new Date(wk+"T12:00:00");x.setDate
 const ktrW=wk=>((S.ktr||{}).w||{})[wk]||{t:{},rem:{}};
 const ktrPrice=k=>{const v=((S.ktr||{}).price||{})[k];return v===""||v==null||isNaN(+v)?null:+v};
 const sNm=id=>S.schools[id]?.en||S.schools[id]?.name||id;
-function ktrCalc(wk){const W=ktrW(wk),ds=ktrWkDays(wk);
-  const lines=ktrRoutes().map(r=>{const on=ds.filter(d=>((W.t||{})[r.k]||[]).includes(d)),q=on.length,p=ktrPrice(r.k);
+function ktrCalc(wk,kit){const W=ktrW(wk),ds=ktrWkDays(wk),kd=S.drivers[kit]||{};
+  const lines=ktrRoutes().filter(r=>!kit||r.kit===kit).map(r=>{const on=ds.filter(d=>((W.t||{})[r.k]||[]).includes(d)),q=on.length,p=ktrPrice(r.k);
     return Object.assign({},r,{on,q,p,t:p==null?null:q*p,rem:((W.rem||{})[r.k]||"")})}).filter(l=>l.q);
   const priced=lines.every(l=>l.p!=null),sub=lines.reduce((a,l)=>a+(l.t||0),0),tva=sub*TVA;
-  return {wk,ds,lines,trips:lines.reduce((a,l)=>a+l.q,0),priced,sub,tva,total:sub+tva}}
+  return {wk,kit,ken:kd.en||kd.name||kit||"",ds,lines,trips:lines.reduce((a,l)=>a+l.q,0),priced,sub,tva,total:sub+tva}}
 const ktrDesc=l=>`Transportation of hot meals from ${l.ken} to the nearby schools · Route ${l.k} (${l.sh}): ${(l.schools||[]).map(sNm).join(", ")}`;
 const ktrRem=l=>l.rem||l.on.map(d=>KDAYS[ktrWkDays(wkStart(d)).indexOf(d)]).join(", ");
 const ktrLabel=wk=>{const ds=ktrWkDays(wk);return fdate(ds[0])+" to "+fdate(ds[5])};
@@ -928,14 +928,17 @@ function renderKTR(){const rs=ktrRoutes(),can=!S.pages?S.full:canEditTab("po");
     <td><b>${on.filter(d=>ds.includes(d)).length||"-"}</b></td><td><input type="number" min="0" step="0.01" inputmode="decimal" style="width:80px" data-ktrprice="${esc(r.k)}" value="${ktrPrice(r.k)??""}" placeholder="—"${dis}></td>
     <td><input type="text" style="min-width:160px" data-ktrrem="${esc(r.k)}" value="${esc((W.rem||{})[r.k]||"")}" placeholder="e.g. Al Qaa closed Wed"${dis}></td></tr>`}).join("")}
   <tr><td colspan="2"><b>Total</b></td>${ds.map(d=>`<td><b>${rs.filter(r=>((W.t||{})[r.k]||[]).includes(d)).length||"-"}</b></td>`).join("")}<td><b>${c.trips}</b></td><td></td><td></td></tr></tbody></table></div></section>
-  <div class="bar"><button class="btn" type="button" data-ktrdl="${wk}"${c.lines.length?"":" disabled"}>⬇ Excel · Kitchen Transportation PO · week ${esc(ktrLabel(wk))}</button></div>
-  ${!c.lines.length?`<div class="empty">No trips ticked for this week yet.</div>`:ktrFormHTML(c)}`}
+  ${(()=>{const kits=[...new Set(rs.map(r=>r.kit))],kit=kits.includes(S.ktrKit)?S.ktrKit:kits[0],k=ktrCalc(wk,kit);S.ktrKit=kit;
+    return `<section class="group"><div class="ghead"><h3>📄 One PO per kitchen · week ${esc(ktrLabel(wk))}</h3><span class="meta">${c.trips} trips in all</span></div>
+    <div class="bar" role="group" aria-label="Kitchen">${kits.map(id=>{const x=ktrCalc(wk,id);return `<button class="chip" type="button" data-ktrkit="${id}" aria-pressed="${id===kit}">${esc(x.ken)} · ${x.trips} trips</button>`}).join("")}</div>
+    <div class="bar"><button class="btn" type="button" data-ktrdl="${wk}|${kit}"${k.lines.length?"":" disabled"}>⬇ Excel · ${esc(k.ken)}</button><button class="btn ghost" type="button" data-ktrdl="${wk}|*"${c.lines.length?"":" disabled"}>⬇ All kitchens (ZIP)</button></div></section>
+    ${!k.lines.length?`<div class="empty">No trips ticked for ${esc(k.ken)} this week.</div>`:ktrFormHTML(k)}`})()}`}
 function ktrFormHTML(c){const m=x=>x==null?"":money(x),T=c.priced;
   return `<div class="pf-wrap"><table class="pf" dir="rtl"><tr><td colspan="9" class="pf-title"><img src="${$(".brand img")?$(".brand img").src:""}" alt="HAND" class="pf-logo">أمر شراء &nbsp;&nbsp;&nbsp; Purchase Order</td></tr>
   <tr><th colspan="2">PO No. رقم أمر الشراء</th><td colspan="3"></td><th colspan="2">Purchafe Order Date تاريخ أمر شراء</th><td colspan="2" dir="ltr">${fdate(isoOf(prevDay(c.wk)))}</td></tr>
   <tr><th colspan="2">PR No. رقم طلب الشراء</th><td colspan="3"></td><th colspan="2">Project No. رمز المشروع</th><td colspan="2">${esc(TD.PROJECT_NO||"")}</td></tr>
   <tr><th colspan="2">Delivery Address عنوان التسليم</th><td colspan="3">${esc(POF.trAddr||"")}</td><th colspan="2">Payment Terms شروط الدفع</th><td colspan="2" class="pf-small">${esc(POF.pay).replace(/\n/g,"<br>")}</td></tr>
-  <tr><th colspan="2">تاريخ التسليم Delivery Date</th><td colspan="3" dir="ltr">${esc(ktrLabel(c.wk))}</td><th colspan="2">Other comments تعليقات أخرى</th><td colspan="2">Weekly PO · ${c.trips} trips</td></tr>
+  <tr><th colspan="2">تاريخ التسليم Delivery Date</th><td colspan="3" dir="ltr">${esc(ktrLabel(c.wk))}</td><th colspan="2">Other comments تعليقات أخرى</th><td colspan="2">Weekly PO · ${esc(c.ken)} · ${c.trips} trips</td></tr>
   <tr><th colspan="2">Supplier Commercial Name<br>الاسم التجاري للمورد</th><td colspan="3"></td><th colspan="2">Contact Person اسم شخص الاتصال</th><td colspan="2"></td></tr>
   <tr class="pf-gap"><td colspan="9"></td></tr>
   <tr class="pf-h"><th>Item No.<br>رقم المادة</th><th colspan="2">Description of Goods / Services<br>وصف المواد / الخدمات المطلوبة</th><th>QTY required<br>الكمية المطلوبة</th><th>Unit / Form الوحدة</th><th>Currency<br>العملة</th><th>Unit Price<br>سعر الوحدة</th><th>Total Price<br>السعر الكامل</th><th>Remarks<br>ملاحظات</th></tr>
@@ -961,11 +964,11 @@ function ktrGrow(x,extra){if(extra<=0)return x;
   x=x.replace(/<mergeCells count="(\d+)">/,(m,n)=>`<mergeCells count="${+n+extra}">${mc}`);
   x=x.replace(/sqref="([^"]+)"/g,(m,r)=>`sqref="${sh(r)}"`);
   return x.replace(/<dimension ref="A1:([A-Z]+)(\d+)"\/>/,(m,c,n)=>`<dimension ref="A1:${c}${+n+extra}"/>`)}
-async function ktrBuild(wk){const c=ktrCalc(wk),n=c.lines.length,e=Math.max(0,n-1);
+async function ktrBuild(wk,kit){const c=ktrCalc(wk,kit),n=c.lines.length,e=Math.max(0,n-1);
   const bin=Uint8Array.from(atob(PO_TPL),ch=>ch.charCodeAt(0));const zip=await JSZip.loadAsync(bin);
   let x=await zip.file("xl/worksheets/sheet3.xml").async("string");x=ktrGrow(x,e);
   const fx=(x,ref,f)=>{x=xSet(x,ref,null);return x.replace(new RegExp('<c r="'+ref+'"([^>]*?)/>'),(m,at)=>`<c r="${ref}"${at.replace(/\s*t="[^"]*"/,"")}><f>${f}</f></c>`)};
-  x=xSet(x,"C2","");x=xSet(x,"C3","");x=xSet(x,"H2",xdate(isoOf(prevDay(wk))));x=xSet(x,"C5",ktrLabel(wk));x=xSet(x,"H5","Weekly PO · "+c.trips+" trips");x=xSet(x,"C6","");x=xSet(x,"H6","");
+  x=xSet(x,"C2","");x=xSet(x,"C3","");x=xSet(x,"H2",xdate(isoOf(prevDay(wk))));x=xSet(x,"C5",ktrLabel(wk));x=xSet(x,"H5","Weekly PO · "+c.ken+" · "+c.trips+" trips");x=xSet(x,"C6","");x=xSet(x,"H6","");
   c.lines.forEach((l,i)=>{const r=9+i;x=xSet(x,"A"+r,String(i+1));x=xSet(x,"B"+r,ktrDesc(l));x=xSet(x,"D"+r,l.q);x=xSet(x,"E"+r,"trip");x=xSet(x,"F"+r,"USD");x=xSet(x,"G"+r,l.p==null?"":l.p);x=fx(x,"H"+r,"G"+r+"*D"+r);x=xSet(x,"I"+r,ktrRem(l))});
   x=xSet(x,"H"+(17+e),"");x=xSet(x,"H"+(18+e),"");
   x=x.replace(/(<f>[^<]*<\/f>)<v>[^<]*<\/v>/g,"$1");zip.file("xl/worksheets/sheet3.xml",x);
@@ -977,9 +980,14 @@ async function ktrBuild(wk){const c=ktrCalc(wk),n=c.lines.length,e=Math.max(0,n-
   zip.file("xl/workbook.xml",wbx);
   for(let i=1;i<=4;i++){const p="xl/worksheets/sheet"+i+".xml";let s=await zip.file(p).async("string");s=s.replace(/(<sheetView[^>]*?)\s*tabSelected="1"/,"$1");if(i===3)s=s.replace(/<sheetView /,'<sheetView tabSelected="1" ');zip.file(p,s)}
   return await zip.generateAsync({type:"uint8array",compression:"DEFLATE"})}
-async function ktrDownload(wk){if(!S.downloads){toast("Download is not available here");return}
+const ktrFile=(wk,c)=>"Kitchen_Transportation_PO_"+(c.ken||"").replace(/\s*kitchen\s*$/i,"").replace(/[^A-Za-z0-9]+/g,"_")+"_week_"+wk+".xlsx";
+async function ktrDownload(wk,kit){if(!S.downloads){toast("Download is not available here");return}
   try{await loadJs("https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js",()=>window.JSZip)}catch(e){toast("ما قدر يحمّل المكتبة");return}
-  try{await S.downloads.save({filename:"Kitchen_Transportation_PO_week_"+wk+".xlsx",data:await ktrBuild(wk)});toast("نزل الملف")}catch(e){if(e.code!=="declined")toast("Not downloaded: "+(e.message||e.code))}}
+  try{if(kit==="*"){const out=new JSZip(),kits=[...new Set(ktrRoutes().map(r=>r.kit))].filter(id=>ktrCalc(wk,id).lines.length);
+      for(const id of kits)out.file(ktrFile(wk,ktrCalc(wk,id)),await ktrBuild(wk,id));
+      await S.downloads.save({filename:"Kitchen_Transportation_POs_week_"+wk+".zip",data:await out.generateAsync({type:"uint8array",compression:"DEFLATE"})});toast(kits.length+" files downloaded")}
+    else{await S.downloads.save({filename:ktrFile(wk,ktrCalc(wk,kit)),data:await ktrBuild(wk,kit)});toast("نزل الملف")}}
+  catch(e){if(e.code!=="declined")toast("Not downloaded: "+(e.message||e.code))}}
 function renderTR(){const k=S.trKind==="kit";
   return `<div class="bar" role="group" aria-label="Transportation PO"><button class="chip" type="button" data-trkind="snack" aria-pressed="${!k}">🍎 Snack transport (daily)</button><button class="chip" type="button" data-trkind="kit" aria-pressed="${k}">🍲 Kitchen transport (weekly)</button></div>${k?renderKTR():renderPOAny("tr")}`}
 function pomCalc(mon,from,to){const t=todayISO(),days=sortedDays().filter(d=>d>=PO_FROM&&d.slice(0,7)===mon&&d<=t&&(!from||+d.slice(8)>=from)&&(!to||+d.slice(8)<=to)&&dayRows(d).length);
@@ -1862,8 +1870,9 @@ document.addEventListener("click",async e=>{
   if(t.id==="xlsWt"){const rows=[["Date","Item","Waybill kg","Received kg","Returned to supplier kg","Note"]];S.weights.slice().sort((a,b)=>a.date.localeCompare(b.date)).forEach(w=>{const x=w.code?wtRows(w.date).find(r=>r.k===w.code):null;rows.push([w.date,w.item,x&&x.exp!=null?x.exp:"",w.in??"",x?x.ret:"",w.note||""])});exportXLSX("FV_Weights_Waste_Returns.xlsx",[["Weights",rows]],true);return}
   const ed=t.closest("[data-editdrv]");if(ed){if(!canEditTab("drv"))return;S.editDrv=ed.dataset.editdrv;render();return}
   const tk=t.closest("[data-trkind]");if(tk){S.trKind=tk.dataset.trkind;render();return}
+  const kk=t.closest("[data-ktrkit]");if(kk){S.ktrKit=kk.dataset.ktrkit;render();return}
   const kw=t.closest("[data-ktrwk]");if(kw){S.ktrWk=kw.dataset.ktrwk;render();return}
-  const kd=t.closest("[data-ktrdl]");if(kd){if(!S.pages||canReadTab("tr")){kd.disabled=true;await ktrDownload(kd.dataset.ktrdl);kd.disabled=false}return}
+  const kd=t.closest("[data-ktrdl]");if(kd){if(!S.pages||canReadTab("tr")){kd.disabled=true;const [w,k]=kd.dataset.ktrdl.split("|");await ktrDownload(w,k);kd.disabled=false}return}
   const kt=t.closest("[data-ktrtick]");if(kt){const [k,d]=kt.dataset.ktrtick.split("|"),on=kt.checked;ktrSave(wkStart(d),W=>{const a=new Set(W.t[k]||[]);on?a.add(d):a.delete(d);W.t[k]=[...a].sort()});return}
   const dl=t.closest("[data-drvlist]");if(dl){S.drvList=dl.dataset.drvlist;S.editDrv=null;render();return}
   if(t.closest("[data-canceldrv]")){S.editDrv=null;render();return}
