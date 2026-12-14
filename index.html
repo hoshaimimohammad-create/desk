@@ -249,6 +249,11 @@ const isKit=d=>!!d&&d.kind==="kitchen";
 const hasKit=()=>Object.values(S.drivers).some(isKit);
 function driverName(did){return did==="_none"?"No driver":(S.drivers[did]?.en||S.drivers[did]?.name||did)}
 const seqOf=id=>S.schools[id]?.seq??99,etaTag=id=>{const e=S.schools[id]?.eta;return e?`<span class="tag eta" dir="ltr">🕒 ${esc(e)}</span>`:""};
+/* His rule (14 Dec): a school's delivery can be shown on another day than the tracker's (days.<trackerDay>.mv = {schoolId:{to,note}}).
+   The row leaves the tracker's day and replaces the school's row on the "to" day, with a comment that it differs from the tracker. */
+function dayMoves(){Object.entries(S.days).forEach(([d,D])=>Object.entries(D.mv||{}).forEach(([id,m])=>{const to=m&&m.to,T=to&&S.days[to];if(!T||!Array.isArray(D.rows))return;
+  const i=D.rows.findIndex(r=>r.id===id);if(i<0)return;const r=Object.assign({},D.rows[i],{mvFrom:d,mvNote:m.note||""});D.rows=D.rows.filter((_,k)=>k!==i);
+  T.rows=(T.rows||[]).filter(x=>x.id!==id).concat([r])}))}
 function dayRows(d){return (S.days[d]?.rows||[]).filter(r=>S.schools[r.id]&&!rec(d,r.id).skip)}
 /* PO quantity = the order. When the tracker shows only what the school received, the waybill keeps "sent" (the order total);
    the PO uses it (items scaled in proportion) and the GRN/SCN deduct the return. */
@@ -388,7 +393,7 @@ function rowHTML(d,r0){
    ${ag?`<div class="pills alg-pills"><select class="st s-${ap}" data-f="ap" aria-label="Allergy waybill">${PAPER.map(([v,t])=>`<option value="${v}" ${v===ap?"selected":""}>Allergy paper: ${t}</option>`).join("")}</select><select class="st s-${esc(aq)}" data-f="aq" disabled title="Updated from SMeTS only" aria-label="Allergy scan">${QR.map(([v,t])=>`<option value="${v}" ${v===aq?"selected":""}>${t.replace("Scan","Allergy scan")}</option>`).join("")}</select></div>`:""}
    ${[x.pchk,x.apchk].filter(v=>v&&v!=="ok"&&v!=="?").map(v=>`<div class="sub" style="color:var(--bad)"><small>❌ Paper vs tracker: ${esc(v)}</small></div>`).join("")}
    ${(x.note||p==="lost"||qp==="lost"||p==="company"||p==="driver")?`<input class="note-in" data-f="note" value="${esc(x.note||"")}" placeholder="Note (e.g. who has it, where it was lost)" id="n_${d}_${esc(r.id)}">`:""}
-   ${xtraHTML(d,r0,x)}${retHTML(d,r0,x)}
+   ${r0.mvFrom?`<div class="sub" style="color:var(--wait,#b26a00);font-weight:700">📅 Different from the Waybill Tracker: the tracker has it on ${esc(dayName(r0.mvFrom))}. Shown on this day.${r0.mvNote?" · "+esc(r0.mvNote):""}</div>`:""}${xtraHTML(d,r0,x)}${retHTML(d,r0,x)}
   </div>`}`;
 }
 async function saveWB(d,id,patch){
@@ -1952,7 +1957,7 @@ render();
   const sub=(col,fn)=>db.collection(col).onSnapshot(snap=>{fn(snap);S.ready[col]=true;if(col==="days")clearTimeout(timer);render()},err=>{clearTimeout(timer);toast("Loading problem: "+err.code)});
   sub("schools",s=>{S.schools={};s.docs.forEach(d=>S.schools[d.id]=d.data())});
   sub("drivers",s=>{S.drivers={};s.docs.forEach(d=>S.drivers[d.id]=d.data())});
-  sub("days",s=>{S.days={};s.docs.forEach(d=>S.days[d.id]=d.data())});
+  sub("days",s=>{S.days={};s.docs.forEach(d=>S.days[d.id]=d.data());dayMoves()});
   sub("waybills",s=>{S.wb={};s.docs.forEach(d=>S.wb[d.id]=d.data())});
   if(S.pages||S.full)sub("issues",s=>{S.issues=s.docs.map(d=>Object.assign({_id:d.id},d.data()))});
   if(S.pages||S.full)sub("settings",s=>{const d=s.docs.find(x=>x.id==="po");if(d)S.po=Object.assign({ppk:{}},d.data());const k=s.docs.find(x=>x.id==="ktr");if(k)S.ktr=k.data()});
