@@ -280,23 +280,14 @@ export function mountOrderExcel(account, client) {
           if (unmatched.length) display(`Unmatched CERD codes (excluded from save): ${unmatched.join(", ")}`, true);
           const ids = new Set(rows.map(row => row.id));
           const others = (Array.isArray(context.rows) ? context.rows : []).filter(row => row && row.id && !ids.has(row.id));
-          let keep;
           if (context.revision) {
-            if (others.length) {
-              const label = document.createElement("label");
-              label.className = "fl";
-              keep = document.createElement("input");
-              keep.type = "checkbox";
-              keep.checked = context.src === "order";
-              label.append(keep, ` Keep the ${others.length} other schools already on ${one.day}` +
-                ` (${context.src === "order" ? "from an earlier order file" : "from the Waybill Tracker"}).` +
-                " Untick to replace the whole day.");
-              preview.append(label);
-            }
-            display(`${one.day}: a delivery day already exists. The schools in this file replace their rows on that day.`);
+            const have = Array.isArray(context.rows) ? context.rows.length : 0;
+            display(`${one.day} is already on the site with ${have} schools` +
+              (others.length ? ` (${others.length} of them are not in this file).` : ".") +
+              " When you save you choose Add, Replace or Cancel.");
           }
           if (!rows.length) display(`${one.day}: no matched schools to save.`, true);
-          else list.push({ day: one.day, rows, others, keep, expected_revision: context.revision });
+          else list.push({ day: one.day, rows, others, expected_revision: context.revision });
         }
         if (order.warnings.length) display("TOTAL warning: " + order.warnings.join(" "), true);
         if (list.length) pending = list;
@@ -347,12 +338,38 @@ export function mountOrderExcel(account, client) {
       await run();
     };
 
+    const choose = text => new Promise(resolve => {
+      const box = document.createElement("div");
+      box.className = "card";
+      box.setAttribute("role", "group");
+      const p = document.createElement("p");
+      p.textContent = text;
+      box.append(p);
+      for (const [label, value, cls] of [["Add", "add", "btn"], ["Replace", "replace", "btn ghost"], ["Cancel", "", "btn ghost"]]) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = cls;
+        button.textContent = label;
+        button.onclick = () => { box.remove(); save.disabled = !pending; resolve(value); };
+        box.append(button);
+      }
+      save.before(box);
+      save.disabled = true;
+      box.querySelector("button").focus();
+    });
+
     save.onclick = async () => {
       if (busy || !pending) return;
-      const replace = pending.filter(one => one.expected_revision).map(one => one.day);
-      if (replace.length && !confirm(`Replace the delivery day for ${replace.join(", ")}?`)) return;
+      const existing = pending.filter(one => one.expected_revision).map(one => one.day);
+      let mode = "add";
+      if (existing.length) {
+        mode = await choose(`${existing.join(", ")} already on the site. ` +
+          "Add: put the schools of this file on the day and keep the other schools. " +
+          "Replace: the day will have only the schools of this file.");
+        if (!mode) return;
+      }
       const send = pending.map(one => ({ day: one.day, expected_revision: one.expected_revision,
-        rows: one.keep && one.keep.checked ? [...one.others, ...one.rows] : one.rows }));
+        rows: mode === "add" ? [...one.others, ...one.rows] : one.rows }));
       busy = input.disabled = save.disabled = close.disabled = true;
       const done = [];
       try {
