@@ -40,20 +40,20 @@ function addItems(target, source) {
   for (const [code, amount] of Object.entries(source)) target[code] = (target[code] || 0) + amount;
 }
 
-function packing(comment, parcels, items, rowNumber) {
+function packing(comment, parcels, items, label) {
   const mainItems = Object.keys(items).filter(code => items[code] === parcels);
   if (!/^\s*\d[\d,\s]*[×x]\s*/i.test(comment)) {
     if (Object.keys(items).some(code => items[code] !== parcels)) {
-      throw new Error(`Row ${rowNumber}: the packing text must identify the allergy substitutions.`);
+      throw new Error(`${label}: the packing text must identify the allergy substitutions.`);
     }
     return { n: parcels, main: parcels, mi: mainItems, alg: [] };
   }
   const groups = comment.split(/[·•]/).map(text => {
     const match = /^\s*([\d,\s]+)[×x]\s*(.*?)\s*$/i.exec(text);
-    if (!match) throw new Error(`Row ${rowNumber}: a packing group has no parcel count.`);
+    if (!match) throw new Error(`${label}: a packing group has no parcel count.`);
     const it = [...new Set(match[2].split(/\s*\+\s*/).map(name => codes.get(normalize(name))))];
-    if (!it.length || it.some(code => !code)) throw new Error(`Row ${rowNumber}: unknown item in packing text.`);
-    return { n: quantity(match[1], `Row ${rowNumber} packing group`), it };
+    if (!it.length || it.some(code => !code)) throw new Error(`${label}: unknown item in packing text.`);
+    return { n: quantity(match[1], `${label} packing group`), it };
   });
   const packedItems = {};
   for (const group of groups) for (const code of group.it) {
@@ -61,29 +61,46 @@ function packing(comment, parcels, items, rowNumber) {
   }
   if (groups.reduce((sum, group) => sum + group.n, 0) !== parcels ||
       [...new Set([...Object.keys(items), ...Object.keys(packedItems)])].some(code => items[code] !== packedItems[code])) {
-    throw new Error(`Row ${rowNumber}: packing text does not match its parcel or item quantities.`);
+    throw new Error(`${label}: packing text does not match its parcel or item quantities.`);
   }
   const [main, ...allergy] = groups;
   return { n: parcels, main: main.n, mi: main.it, alg: allergy.filter(group => group.n > 0) };
 }
 
-export function parseOrderWorkbook(xlsx, bytes) {
-  const workbook = xlsx.read(bytes, { type: "array", sheetRows: 5001 });
-  if (workbook.SheetNames.length !== 1) throw new Error("Choose an order workbook containing one sheet.");
-  const sheet = workbook.Sheets[workbook.SheetNames[0]];
+/* One sheet can hold several distribution days: the "Menu day" column says "D1" (the sheet's own date)
+   or "D2 · Tue 15 Dec" (another day). Rows are split by that day; comments lose their "D1: " prefix. */
+function menuDay(text, base) {
+  const match = /\b(\d{1,2})\s+([a-z]{3,9})\b/i.exec(String(text ?? ""));
+  if (!match) return base;
+  const index = months.indexOf(match[2].slice(0, 3).toLowerCase());
+  if (index < 0) return base;
+  const baseDate = new Date(base + "T00:00:00Z");
+  let year = baseDate.getUTCFullYear();
+  if (index - baseDate.getUTCMonth() > 6) year -= 1;
+  if (baseDate.getUTCMonth() - index > 6) year += 1;
+  const value = new Date(Date.UTC(year, index, Number(match[1])));
+  if (value.getUTCDate() !== Number(match[1])) return base;
+  return value.toISOString().slice(0, 10);
+}
+
+function parseOrderSheet(xlsx, sheet, sheetName) {
   if (!sheet["!ref"] || xlsx.utils.decode_range(sheet["!ref"]).e.c >= 128) {
-    throw new Error("The order sheet is empty or has too many columns.");
+    throw new Error(`Sheet “${sheetName}” is empty or has too many columns.`);
   }
   const grid = xlsx.utils.sheet_to_json(sheet, { header: 1, defval: "", raw: false, blankrows: true, range: 0 });
-  const day = deliveryDate((grid[1] || []).join(" "));
+  const base = deliveryDate((grid[1] || []).join(" "));
   const heading = (row, col) => normalize(grid[row]?.[col]);
   if (![3, 4].some(row => ["parcels", "required quantity"].includes(heading(row, 12)))) {
-    throw new Error("Column M must be Required Quantity or Parcels.");
+    throw new Error(`Sheet “${sheetName}”: column M must be Required Quantity or Parcels.`);
   }
-  const last = Math.max(grid[3]?.length || 0, grid[4]?.length || 0) - 1;
-  if (last < 14 || ![3, 4].some(row => heading(row, last).startsWith("parcels to pack"))) {
-    throw new Error("The last column must be Parcels to pack.");
+  const width = Math.max(grid[3]?.length || 0, grid[4]?.length || 0);
+  let last = -1;
+  for (let column = width - 1; column >= 14; column--) {
+    if ([3, 4].some(row => heading(row, column).startsWith("parcels to pack"))) { last = column; break; }
   }
+  if (last < 14) throw new Error(`Sheet “${sheetName}”: the last column must be Parcels to pack.`);
+  let menuColumn = -1;
+  for (let column = 0; column < 13; column++) if ([3, 4].some(row => heading(row, column) === "menu day")) menuColumn = column;
   const columns = [];
   for (let column = 13; column < last; column++) {
     const headers = [heading(4, column), heading(3, column)];
@@ -96,7 +113,7 @@ export function parseOrderWorkbook(xlsx, bytes) {
     const cells = grid[index];
     if (cells.slice(0, 13).some(value => normalize(value) === "total")) { totalRow = cells; break; }
     if (cells.every(value => !String(value).trim())) continue;
-    const label = `Row ${index + 1}`;
+    const label = `Sheet “${sheetName}” row ${index + 1}`;
     const cerd = String(cells[6]).trim();
     const shift = String(cells[8]).trim().toUpperCase();
     if (!cerd || !["AM", "PM"].includes(shift)) throw new Error(`${label} needs a CERD code and an AM or PM shift.`);
@@ -109,18 +126,18 @@ export function parseOrderWorkbook(xlsx, bytes) {
       items[code] = (items[code] || 0) + amount;
     }
     if (parcels && !Object.keys(items).length) throw new Error(`${label} has parcels but no item quantities.`);
-    const comment = String(cells[last] || "").trim();
-    entries.push({ cerd, shift, items, comment, packing: packing(comment, parcels, items, index + 1) });
+    const comment = String(cells[last] || "").trim().replace(/^D\d+\s*:\s*/i, "");
+    const day = menuColumn < 0 ? base : menuDay(cells[menuColumn], base);
+    entries.push({ day, cerd, shift, items, comment, packing: packing(comment, parcels, items, label) });
     totals[shift] += parcels;
     addItems(totals.items, items);
   }
-  if (!entries.length) throw new Error("No delivery rows found in the order sheet.");
   const warnings = [];
   if (!totalRow) {
-    warnings.push("No TOTAL row found; workbook totals could not be verified.");
+    warnings.push(`Sheet “${sheetName}”: no TOTAL row found; totals could not be verified.`);
   } else {
     const compare = (name, actual, expected) => {
-      if (actual !== expected) warnings.push(`${name}: data rows ${actual}, TOTAL row ${expected}.`);
+      if (actual !== expected) warnings.push(`Sheet “${sheetName}” ${name}: data rows ${actual}, TOTAL row ${expected}.`);
     };
     compare("Parcels", totals.AM + totals.PM, quantity(totalRow[12], "TOTAL parcels"));
     const declared = {};
@@ -129,7 +146,31 @@ export function parseOrderWorkbook(xlsx, bytes) {
     }
     for (const code of Object.keys(declared)) compare(aliases[code][0], totals.items[code] || 0, declared[code]);
   }
-  return { day, entries, totals, warnings };
+  return { sheet: sheetName, base, entries, totals, warnings };
+}
+
+/* Returns one order per distribution day found in the chosen sheets (all sheets by default). */
+export function parseOrderWorkbook(xlsx, bytes, pick) {
+  const workbook = xlsx.read(bytes, { type: "array", sheetRows: 5001 });
+  const names = workbook.SheetNames.filter(name => !pick || pick.includes(name));
+  if (!names.length) throw new Error("Choose at least one sheet.");
+  const sheets = names.map(name => parseOrderSheet(xlsx, workbook.Sheets[name], name));
+  const byDay = new Map();
+  for (const sheet of sheets) for (const entry of sheet.entries) {
+    const order = byDay.get(entry.day) || { day: entry.day, sheets: new Set(), entries: [], totals: { AM: 0, PM: 0, items: {} } };
+    order.sheets.add(sheet.sheet);
+    order.entries.push(entry);
+    order.totals[entry.shift] += entry.packing.n;
+    addItems(order.totals.items, entry.items);
+    byDay.set(entry.day, order);
+  }
+  const days = [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));
+  for (const order of days) if (order.sheets.size > 1) {
+    throw new Error(`${order.day} is in more than one sheet (${[...order.sheets].join(", ")}). Choose only one of them.`);
+  }
+  if (!days.length) throw new Error("No delivery rows found in the order sheet.");
+  return { sheetNames: workbook.SheetNames, days: days.map(order => ({ ...order, sheets: [...order.sheets] })),
+    warnings: sheets.flatMap(sheet => sheet.warnings) };
 }
 
 export function matchOrder(order, schools) {
@@ -207,35 +248,59 @@ export function mountOrderExcel(account, client) {
     dialog.addEventListener("close", () => dialog.remove());
     dialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
 
-    input.onchange = async () => {
+    let bytes;
+    let xlsx;
+    const sheetBox = document.createElement("div");
+    preview.before(sheetBox);
+    const picked = () => {
+      const boxes = [...sheetBox.querySelectorAll("input[type=checkbox]")];
+      return boxes.length ? boxes.filter(box => box.checked).map(box => box.value) : undefined;
+    };
+    const run = async () => {
       pending = undefined;
       preview.replaceChildren();
       status.textContent = "";
-      const file = input.files[0];
-      if (!file) return;
       busy = input.disabled = close.disabled = true;
       save.disabled = true;
       try {
-        if (!/\.xlsx$/i.test(file.name) || file.size > 5 * 1024 * 1024) {
-          throw new Error("Choose an .xlsx file up to 5 MiB.");
-        }
         status.textContent = "Reading order workbook…";
-        const xlsx = await import(sheetJsUrl);
-        const order = parseOrderWorkbook(xlsx, await file.arrayBuffer());
-        const { data: context, error } = await client.rpc("td_order_import_context", { day: order.day });
-        if (error) throw error;
-        const { rows, unmatched } = matchOrder(order, context.schools);
-        const am = rows.reduce((sum, row) => sum + row.am, 0);
-        const pm = rows.reduce((sum, row) => sum + row.pm, 0);
-        display(`${order.day} · ${rows.length} matched schools · AM ${am} · PM ${pm}`);
-        display(`Workbook totals including unmatched rows: AM ${order.totals.AM} · PM ${order.totals.PM}`);
-        display("Workbook item totals: " + Object.entries(order.totals.items)
-          .map(([code, total]) => `${aliases[code][0]} ${total}`).join(" · "));
-        if (unmatched.length) display(`Unmatched CERD codes (excluded from save): ${unmatched.join(", ")}`, true);
+        const order = parseOrderWorkbook(xlsx, bytes, picked());
+        const list = [];
+        for (const one of order.days) {
+          const { data: context, error } = await client.rpc("td_order_import_context", { day: one.day });
+          if (error) throw error;
+          const { rows, unmatched } = matchOrder(one, context.schools);
+          const am = rows.reduce((sum, row) => sum + row.am, 0);
+          const pm = rows.reduce((sum, row) => sum + row.pm, 0);
+          display(`${one.day} · ${rows.length} matched schools · AM ${am} · PM ${pm}` +
+            (order.sheetNames.length > 1 ? ` · sheet ${one.sheets.join(", ")}` : ""));
+          display(`Workbook totals including unmatched rows: AM ${one.totals.AM} · PM ${one.totals.PM}`);
+          display("Workbook item totals: " + Object.entries(one.totals.items)
+            .map(([code, total]) => `${aliases[code][0]} ${total}`).join(" · "));
+          if (unmatched.length) display(`Unmatched CERD codes (excluded from save): ${unmatched.join(", ")}`, true);
+          const ids = new Set(rows.map(row => row.id));
+          const others = (Array.isArray(context.rows) ? context.rows : []).filter(row => row && row.id && !ids.has(row.id));
+          let keep;
+          if (context.revision) {
+            if (others.length) {
+              const label = document.createElement("label");
+              label.className = "fl";
+              keep = document.createElement("input");
+              keep.type = "checkbox";
+              keep.checked = context.src === "order";
+              label.append(keep, ` Keep the ${others.length} other schools already on ${one.day}` +
+                ` (${context.src === "order" ? "from an earlier order file" : "from the Waybill Tracker"}).` +
+                " Untick to replace the whole day.");
+              preview.append(label);
+            }
+            display(`${one.day}: a delivery day already exists. The schools in this file replace their rows on that day.`);
+          }
+          if (!rows.length) display(`${one.day}: no matched schools to save.`, true);
+          else list.push({ day: one.day, rows, others, keep, expected_revision: context.revision });
+        }
         if (order.warnings.length) display("TOTAL warning: " + order.warnings.join(" "), true);
-        if (context.revision) display("A delivery day already exists. Saving will replace its order rows.");
-        if (!rows.length) display("No matched schools to save.", true);
-        else pending = { day: order.day, rows, expected_revision: context.revision };
+        if (list.length) pending = list;
+        save.textContent = list.length > 1 ? `Save ${list.length} delivery days` : "Save delivery day";
         status.textContent = "Review the preview before saving.";
       } catch (error) {
         status.textContent = error.message || "Unable to open the order workbook.";
@@ -245,21 +310,67 @@ export function mountOrderExcel(account, client) {
       }
     };
 
+    input.onchange = async () => {
+      pending = bytes = undefined;
+      preview.replaceChildren();
+      sheetBox.replaceChildren();
+      status.textContent = "";
+      const file = input.files[0];
+      if (!file) return;
+      try {
+        if (!/\.xlsx$/i.test(file.name) || file.size > 5 * 1024 * 1024) {
+          throw new Error("Choose an .xlsx file up to 5 MiB.");
+        }
+        xlsx = await import(sheetJsUrl);
+        bytes = await file.arrayBuffer();
+        const names = xlsx.read(bytes, { type: "array", bookSheets: true }).SheetNames;
+        if (names.length > 1) {
+          const title = document.createElement("p");
+          title.textContent = "Sheets to read (each day is saved on its own):";
+          sheetBox.append(title);
+          for (const name of names) {
+            const label = document.createElement("label");
+            label.className = "chip";
+            const box = document.createElement("input");
+            box.type = "checkbox";
+            box.value = name;
+            box.checked = true;
+            box.onchange = run;
+            label.append(box, " " + name);
+            sheetBox.append(label);
+          }
+        }
+      } catch (error) {
+        status.textContent = error.message || "Unable to open the order workbook.";
+        return;
+      }
+      await run();
+    };
+
     save.onclick = async () => {
       if (busy || !pending) return;
-      if (pending.expected_revision && !confirm(`Replace the delivery day for ${pending.day}?`)) return;
+      const replace = pending.filter(one => one.expected_revision).map(one => one.day);
+      if (replace.length && !confirm(`Replace the delivery day for ${replace.join(", ")}?`)) return;
+      const send = pending.map(one => ({ day: one.day, expected_revision: one.expected_revision,
+        rows: one.keep && one.keep.checked ? [...one.others, ...one.rows] : one.rows }));
       busy = input.disabled = save.disabled = close.disabled = true;
-      status.textContent = "Saving delivery day…";
+      const done = [];
       try {
-        const { error } = await client.rpc("td_save_order_day", pending);
-        if (error) throw error;
-        status.textContent = `Saved delivery day ${pending.day}.`;
+        for (const one of send) {
+          status.textContent = `Saving delivery day ${one.day}…`;
+          const { error } = await client.rpc("td_save_order_day", one);
+          if (error) throw error;
+          done.push(one.day);
+        }
+        status.textContent = done.length > 1 ? `Saved delivery days ${done.join(", ")}.` : `Saved delivery day ${done[0]}.`;
         pending = undefined;
       } catch (error) {
-        status.textContent = error.message || "Unable to save the delivery day.";
+        status.textContent = (done.length ? `Saved ${done.join(", ")}. ` : "") +
+          (error.message || "Unable to save the delivery day.");
+        pending = pending.filter(one => !done.includes(one.day));
       } finally {
         busy = input.disabled = close.disabled = false;
-        save.disabled = !pending;
+        save.disabled = !pending || !pending.length;
       }
     };
     document.body.append(dialog);
