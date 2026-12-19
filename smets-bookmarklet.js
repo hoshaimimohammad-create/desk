@@ -110,10 +110,12 @@ async function runBookmarklet(config, submit, format) {
     const orders = [];
     let itemCount = 0;
     await readPages("order", 100, null, order => {
-      const raw = order?.deliveryDate;
+      // Scans belong to the day the school hands the snacks out (distributionDate), not the delivery day:
+      // batched orders (e.g. Tuesday's delivered on Monday) would otherwise land on the wrong day.
+      const raw = order?.distributionDate || order?.deliveryDate;
       const timestamp = typeof raw === "string" ? Date.parse(raw) : NaN;
       if (!Number.isFinite(timestamp) || !/^\d{4}-\d{2}-\d{2}(?:$|T.*(?:Z|[+-]\d{2}:\d{2})$)/.test(raw)) {
-        throw new Error("SMeTS returned an invalid delivery date.");
+        throw new Error("SMeTS returned an invalid distribution date.");
       }
       const day = raw.length === 10 ? raw : dateInBeirut(new Date(timestamp));
       if (!recentDays.has(day)) return;
@@ -131,7 +133,9 @@ async function runBookmarklet(config, submit, format) {
           !/^[A-Za-z0-9_ -]{1,64}$/.test(item.state)) throw new Error("SMeTS returned an invalid CERD or item state.");
         // An order zeroed on SMeTS (AM and PM both 0) needs no scan: send it as ZERO so the desk does not count it.
         const zero = [item?.quantityAm, item?.quantityPm].every(v => v !== undefined && v !== null && v !== "" && Number(v) === 0);
-        order.items.push({ cerd, state: zero ? "ZERO" : item.state });
+        // Quantity lets the desk tell the main parcel (bigger) from the allergy parcel on days with several orders.
+        const qty = [item?.quantityAm, item?.quantityPm].reduce((sum, v) => sum + (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0), 0);
+        order.items.push({ cerd, state: zero ? "ZERO" : item.state, qty });
         if (++itemCount > 15000) throw new Error("More than 15000 recent items. Use the paste backup.");
       });
     } }));
