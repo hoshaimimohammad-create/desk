@@ -922,7 +922,8 @@ function ktrCalc(wk,kit){const W=ktrW(wk),ds=ktrWkDays(wk),kd=S.drivers[kit]||{}
   const rs=ktrRoutes().filter(r=>!kit||r.kit===kit);
   /* His rule (13 Dec): one line per trip (route + day), naming ONLY the schools that got meals that day. */
   const lines=ds.flatMap(d=>rs.filter(r=>((W.t||{})[r.k]||[]).includes(d)).map(r=>{const p=ktrPrice(r.k);return Object.assign({},r,{d,sch:ktrSch(W,r,d),q:1,p,t:p})}));
-  const priced=lines.every(l=>l.p!=null),sub=lines.reduce((a,l)=>a+(l.t||0),0),tva=sub*TVA;
+  /* His rule (19 Dec): the kitchen transport quotation prices already include VAT, so no 11% on top. */
+  const priced=lines.every(l=>l.p!=null),sub=lines.reduce((a,l)=>a+(l.t||0),0),tva=0;
   return {wk,kit,ken:kd.en||kd.name||kit||"",ds,lines,trips:lines.reduce((a,l)=>a+l.q,0),priced,sub,tva,total:sub+tva}}
 const ktrSch=(W,r,d)=>{const x=(((W.s||{})[r.k]||{})[d]);return x?(r.schools||[]).filter(id=>x.includes(id)):(r.schools||[]).slice()};
 const ktrDesc=l=>`Transportation of hot meals from ${l.ken} to: ${l.sch.map(sNm).join(", ")} · Route ${l.k} (${l.sh})`;
@@ -986,7 +987,7 @@ async function ktrBuild(wk,kit){const c=ktrCalc(wk,kit),n=c.lines.length,e=Math.
   const fx=(x,ref,f)=>{x=xSet(x,ref,null);return x.replace(new RegExp('<c r="'+ref+'"([^>]*?)/>'),(m,at)=>`<c r="${ref}"${at.replace(/\s*t="[^"]*"/,"")}><f>${f}</f></c>`)};
   x=xSet(x,"C2","");x=xSet(x,"C3","");x=xSet(x,"H2",xdate(isoOf(prevDay(wk))));x=xSet(x,"C5",ktrLabel(wk));x=xSet(x,"H5","Weekly PO · "+c.ken+" · "+c.trips+" trips");x=xSet(x,"C6","");x=xSet(x,"H6","");
   c.lines.forEach((l,i)=>{const r=9+i;x=xSet(x,"A"+r,String(i+1));x=xSet(x,"B"+r,ktrDesc(l));x=xSet(x,"D"+r,l.q);x=xSet(x,"E"+r,"trip");x=xSet(x,"F"+r,"USD");x=xSet(x,"G"+r,l.p==null?"":l.p);x=fx(x,"H"+r,"G"+r+"*D"+r);x=xSet(x,"I"+r,ktrRem(l))});
-  x=xSet(x,"H"+(17+e),"");x=xSet(x,"H"+(18+e),"");
+  x=xSet(x,"H"+(11+e),0);x=xSet(x,"H"+(17+e),"");x=xSet(x,"H"+(18+e),"");
   x=x.replace(/(<f>[^<]*<\/f>)<v>[^<]*<\/v>/g,"$1");zip.file("xl/worksheets/sheet3.xml",x);
   let wbx=await zip.file("xl/workbook.xml").async("string");
   wbx=wbx.replace(/('Transportation PO'!\$A\$1:\$I\$)(\d+)/,(m,a,r)=>a+(+r+e));
