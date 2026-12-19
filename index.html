@@ -201,6 +201,12 @@ const QR=[["wait","Scan: waiting"],["done","Scan ✓"],["no","Scan missing"],["z
 /* "zero" = the school's quantity is 0 on SMeTS (order zeroed): no scan is needed and it is not counted (his rule, 10 Dec). */
 const scOK=v=>v==="done"||v==="zero";
 const ISSUE_TYPES=["Missing or lost waybill","Short quantity","Quality","Damage","Late delivery","Order or allergy error","Other"];
+/* His rule (19 Dec): each issue has a category. Only "Returns & quality" and "General" go in the Month Report. */
+const ISSUE_CATS=[["rq","Returns & quality"],["people","People we deal with"],["late","Late order updates"],["general","General"]];
+const ISS_CAT_DEF={"Short quantity":"rq","Quality":"rq","Damage":"rq","Order or allergy error":"late"};
+const issCat=i=>(i&&ISSUE_CATS.some(c=>c[0]===i.cat))?i.cat:(ISS_CAT_DEF[i&&i.type]||"general");
+const issCatName=k=>(ISSUE_CATS.find(c=>c[0]===k)||ISSUE_CATS[3])[1];
+const ISS_IN_MONTH=["rq","general"];
 const TD=window.TD_CONFIG||{};const FULL_EMAILS=TD.FULL_EMAILS||[];
 const OWNERS=TD.OWNERS||["Warehouse","Supplier","Driver","Area Monitor","Packing House","WFP","Office (Officers)","Other"];
 const ITEMS=["Apples","Bananas","Pears","Carrots","Cucumbers","Green Sour Plums (Janerik)","Plums","Nectarines","Other"];
@@ -541,6 +547,7 @@ function renderIss(){
   let html=`<form class="f" id="issForm">
     <label class="fl">Date<input type="date" id="i_date" value="${todayISO()}" required></label>
     <label class="fl">School<input type="search" id="i_sq" placeholder="🔍 Search school (English, عربي or CERD)" autocomplete="off" style="margin-bottom:4px"><select id="i_school">${schoolOptions("")}</select></label>
+    <label class="fl">Category<select id="i_cat">${ISSUE_CATS.map(([k,n])=>`<option value="${k}"${k==="rq"?" selected":""}>${n}</option>`).join("")}</select></label>
     <label class="fl">Issue type<select id="i_type">${ISSUE_TYPES.map(t=>`<option>${t}</option>`).join("")}</select></label>
     <label class="fl">Follow-up by<select id="i_owner">${OWNERS.map(t=>`<option>${t}</option>`).join("")}</select></label>
     <label class="fl full">Issue (what happened)<textarea id="i_text" rows="2" required placeholder="e.g. 40 banana portions short, waybill not returned with the driver"></textarea></label>
@@ -551,13 +558,13 @@ function renderIss(){
   <div class="bar"><span class="status-line">${open} open · ${S.issues.length-open} closed</span><button class="btn ghost" id="xlsIss" type="button">Download Excel</button> <button class="btn ghost" id="docIss" type="button">Download Word (with photos)</button></div>`;
   if(!S.issues.length)html+=`<div class="empty">No issues logged yet. Log any problem above, with photos.</div>`;
   const imons=issMons();if(!imons.includes(S.issMon))S.issMon=ymPick(imons,todayISO().slice(0,4))||imons[imons.length-1];
-  const ilist=S.issues.filter(i=>(i.date||"").slice(0,7)===S.issMon),iopen=ilist.filter(i=>i.status!=="closed").length;
-  if(S.issues.length)html+=`${ymBar(imons,S.issMon,"issmon")}<p class="status-line">${esc(monName(S.issMon))}: ${ilist.length} issues · ${iopen} open</p>`;
+  const mlist=S.issues.filter(i=>(i.date||"").slice(0,7)===S.issMon),icat=S.issCat||"all",ilist=mlist.filter(i=>icat==="all"||issCat(i)===icat),iopen=ilist.filter(i=>i.status!=="closed").length;
+  if(S.issues.length)html+=`${ymBar(imons,S.issMon,"issmon")}<div class="bar">${[["all","All"],...ISSUE_CATS].map(([k,n])=>`<button class="chip" type="button" data-isscat="${k}"${k===icat?' style="background:var(--ink,#1f2937);color:#fff"':""}>${n} (${k==="all"?mlist.length:mlist.filter(i=>issCat(i)===k).length})</button>`).join(" ")}</div><p class="status-line">${esc(monName(S.issMon))}: ${ilist.length} issues · ${iopen} open</p>`;
   if(S.issues.length&&!ilist.length)html+=`<div class="empty">No issues in ${esc(monName(S.issMon))}.</div>`;
   if(ilist.length){html+=`<div class="tbl iss-tbl iss-main"><table><thead><tr><th>Date</th><th>School</th><th>Type</th><th>Issue</th><th>Action taken / solution</th><th>Follow-up by</th><th>Status</th></tr></thead><tbody>`;
   ilist.slice().sort((a,b)=>(a.date||"").localeCompare(b.date||"")||String(a.at||"").localeCompare(String(b.at||""))).forEach(i=>{
     const s=S.schools[i.school];
-    html+=`<tr><td data-l="Date">${esc(i.date)}</td><td data-l="School">${esc(s?(s.en||s.name):"General")}${s?`<br><small>CERD ${esc(CERD[i.school]||i.school)}</small>`:""}</td><td data-l="Type">${esc(i.type)}</td><td data-l="Issue" class="iss-txt">${esc(i.text)}${attachmentButton("issue",i._id,"Photos")}${!S.privateFiles&&(i.photos||[]).length?`<div class="thumbs">${i.photos.map(p=>`<a href="/_blob/${esc(p)}" target="_blank" rel="noopener"><img src="/_blob/${esc(p)}" alt="Issue photo"></a>`).join("")}</div>`:""}</td><td data-l="Action taken"><textarea rows="2" data-fixiss="${i._id}" placeholder="Write what was done…">${esc(i.fix||"")}</textarea></td><td data-l="Follow-up by">${esc(i.owner)}</td><td data-l="Status"><button class="chip" data-toggleiss="${i._id}" style="${i.status==="closed"?"background:var(--ok-soft);color:var(--ok)":"background:var(--bad-soft);color:var(--bad)"}" title="${i.status==="closed"?"Click to reopen":"Click to close"}">${i.status==="closed"?"Closed":"Open"}</button><button class="chip" data-editiss="${i._id}">✏️ Edit</button></td></tr>`;
+    html+=`<tr><td data-l="Date">${esc(i.date)}</td><td data-l="School">${esc(s?(s.en||s.name):"General")}${s?`<br><small>CERD ${esc(CERD[i.school]||i.school)}</small>`:""}</td><td data-l="Type"><b>${esc(issCatName(issCat(i)))}</b><br><small>${esc(i.type)}</small></td><td data-l="Issue" class="iss-txt">${esc(i.text)}${attachmentButton("issue",i._id,"Photos")}${!S.privateFiles&&(i.photos||[]).length?`<div class="thumbs">${i.photos.map(p=>`<a href="/_blob/${esc(p)}" target="_blank" rel="noopener"><img src="/_blob/${esc(p)}" alt="Issue photo"></a>`).join("")}</div>`:""}</td><td data-l="Action taken"><textarea rows="2" data-fixiss="${i._id}" placeholder="Write what was done…">${esc(i.fix||"")}</textarea></td><td data-l="Follow-up by">${esc(i.owner)}</td><td data-l="Status"><button class="chip" data-toggleiss="${i._id}" style="${i.status==="closed"?"background:var(--ok-soft);color:var(--ok)":"background:var(--bad-soft);color:var(--bad)"}" title="${i.status==="closed"?"Click to reopen":"Click to close"}">${i.status==="closed"?"Closed":"Open"}</button><button class="chip" data-editiss="${i._id}">✏️ Edit</button></td></tr>`;
   });html+=`</tbody></table></div>`}
   return html;
 }
@@ -1274,7 +1281,7 @@ async function weekBackup(btn){
     const wb=XLSX.utils.book_new(),add=(n,rows,rtl)=>{const s=XLSX.utils.aoa_to_sheet(rows);if(rtl)s["!views"]=[{RTL:true}];XLSX.utils.book_append_sheet(wb,s,n)};
     const wbr=wbRowsAll(false);add("Waybills",[wbr[0],...wbr.slice(1).filter(r=>inW(r[0]))]);
     const wIss=S.issues.filter(i=>inW(i.date)).sort((a,b)=>(a.date||"").localeCompare(b.date||"")||String(a.at||"").localeCompare(String(b.at||"")));
-    add("Issues",[["Date","School","CERD","Type","Issue","Action taken / solution","Follow-up by","Status","Photos"],...await Promise.all(wIss.map(async i=>[i.date,S.schools[i.school]?.en||S.schools[i.school]?.name||"General",i.school?(CERD[i.school]||i.school):"",i.type,i.text,i.fix||"",i.owner,i.status==="closed"?"Closed":"Open",(await recordFiles("issue",i)).length]))]);
+    add("Issues",[["Date","School","CERD","Category","Type","Issue","Action taken / solution","Follow-up by","Status","Photos"],...await Promise.all(wIss.map(async i=>[i.date,S.schools[i.school]?.en||S.schools[i.school]?.name||"General",i.school?(CERD[i.school]||i.school):"",issCatName(issCat(i)),i.type,i.text,i.fix||"",i.owner,i.status==="closed"?"Closed":"Open",(await recordFiles("issue",i)).length]))]);
     add("Weights",[["Date","Item","Received kg","Damaged kg","Returned kg","Note"],...S.weights.filter(w=>inW(w.date)).sort((a,b)=>a.date.localeCompare(b.date)).map(w=>[w.date,w.item,w.in??"",w.bad??"",w.ret??"",w.note||""])]);
     add("Hygiene",[["Date","Warehouse","Inspector","Section","#","Checkpoint","Answer","Comment"],...hyRows(Object.keys(S.hyg).filter(inW).sort())]);
     const wDays=sortedDays().filter(inW);
@@ -1581,11 +1588,11 @@ function repData(m,pi){
   R.secs.push({k:"nr",title:"Not delivered / returns",intro:notRec.length?notRec.length+" cases · "+notRec.reduce((t,x)=>t+(+x[3]||0),0).toLocaleString("en-US")+" snacks":"All deliveries were received ✓",
     cols:[["Date",11],["School",28],["Type",8],["Snacks",8,1],["What happened",26],["Reason",30]],rows:notRec});
   // issues
-  const iss=S.issues.filter(i=>inR(i.date)).sort((x,y)=>(x.date||"").localeCompare(y.date||"")||String(x.at||"").localeCompare(String(y.at||"")));R.iss=iss;
-  const ty={};iss.forEach(i=>ty[i.type||"Other"]=(ty[i.type||"Other"]||0)+1);
-  R.secs.push({k:"iss",title:"Issues and incidents",intro:iss.length?iss.length+" issues · "+iss.filter(i=>i.status!=="closed").length+" open · by type: "+Object.entries(ty).map(([k,v])=>k+" "+v).join(", "):"No issues logged in this period ✓",
+  const iss=S.issues.filter(i=>inR(i.date)&&ISS_IN_MONTH.includes(issCat(i))).sort((x,y)=>(x.date||"").localeCompare(y.date||"")||String(x.at||"").localeCompare(String(y.at||"")));R.iss=iss;
+  const ty={};iss.forEach(i=>{const k=issCatName(issCat(i));ty[k]=(ty[k]||0)+1});
+  R.secs.push({k:"iss",title:"Issues and incidents",intro:iss.length?iss.length+" issues · "+iss.filter(i=>i.status!=="closed").length+" open · by category: "+Object.entries(ty).map(([k,v])=>k+" "+v).join(", "):"No issues logged in this period ✓",
     cols:[["#",4,1],["Date",10],["School",17],["Type",11],["Issue",27],["Action taken",23],["Status",8]],
-    rows:iss.map((i,n)=>[n+1,repD(i.date),repNm(i.school),i.type||"",i.text||"",i.fix||"",i.status==="closed"?"Closed":"Open"])});
+    rows:iss.map((i,n)=>[n+1,repD(i.date),repNm(i.school),issCatName(issCat(i))+" · "+(i.type||""),i.text||"",i.fix||"",i.status==="closed"?"Closed":"Open"])});
   // QC
   const qcs=S.qc.filter(q=>inR(q.date)).sort((x,y)=>(x.date||"").localeCompare(y.date||""));const qr=[];
   qcs.forEach(q=>qcItems(q).forEach(i=>qr.push([repD(q.date),q.pack?String(q.pack):"",i.product||"",i.qty!=null&&i.qty!==""?i.qty+" "+(i.unit||""):"",i.weight!=null&&i.weight!==""?i.weight+" "+(i.wunit||""):"",i.exp||"",i.result||"",i.decision||q.decision||""])));
@@ -1883,7 +1890,7 @@ document.addEventListener("click",async e=>{
   if(t.id==="wordQc"){qcWord(t,null);return}
   if(t.id==="xlsQc"){const rows=[["HAND – SMP – School Meals Program – Raw Material Inspection"],[],["Distribution date","Packing date","#","Product","Qty inspected","Unit","Production date","Expiry date","Avg weight","Weight unit","Inspection result","Decision","Other details","Note"]];S.qc.filter(q=>!S.qcMonth||(q.date||"").startsWith(S.qcMonth)).sort((a,b)=>(a.date||"").localeCompare(b.date||"")).forEach(q=>qcItems(q).forEach((it,i)=>rows.push([q.date,q.pack||"",i+1,it.product,it.qty,it.unit,it.prod,it.exp,it.weight,it.wunit,it.result,it.decision||q.decision||"",Object.entries(it.extra||{}).map(([k,v])=>k+": "+v).join("; "),q.note||""])));const r2s=[["Distribution date","Packing date","#","Product","Criteria","Result"]];S.qc.filter(q=>qcNew(q)&&(!S.qcMonth||(q.date||"").startsWith(S.qcMonth))).sort((a,b)=>(a.date||"").localeCompare(b.date||"")).forEach(q=>qcItems(q).forEach((it,i)=>qcRows(it).forEach(([k,r,v])=>r2s.push([q.date,q.pack||"",i+1,it.product,k,v]))));exportXLSX("QC_Reports_"+(S.qcMonth||"all")+".xlsx",r2s.length>1?[["QC reports",rows],["QC form (from 11 Nov)",r2s]]:[["QC reports",rows]],true);return}
   if(t.id==="xlsWtDay"){const d=t.dataset.d,rows=[["Date","Item","Pieces","Waybill kg","Received kg","Returned to supplier kg","Note"]];wtRows(d).forEach(r=>rows.push([d,r.name,r.pcs,r.exp??"",r.in,r.ret,r.note]));exportXLSX("FV_Weights_"+d+".xlsx",[["Weights "+d,rows]],true);return}
-  if(t.id==="xlsIss"){const rows=[["Date","School","CERD","Type","Issue","Action taken / solution","Follow-up by","Status","Photos"]];try{for(const i of S.issues)rows.push([i.date,S.schools[i.school]?.en||S.schools[i.school]?.name||"General",i.school?(CERD[i.school]||i.school):"",i.type,i.text,i.fix||"",i.owner,i.status==="closed"?"Closed":"Open",(await recordFiles("issue",i)).length]);exportXLSX("Issues_Log.xlsx",[["Issues",rows]],true)}catch(e){toast("Not downloaded: "+(e.message||e.code))}return}
+  if(t.id==="xlsIss"){const rows=[["Date","School","CERD","Category","Type","Issue","Action taken / solution","Follow-up by","Status","Photos"]];try{for(const i of S.issues)rows.push([i.date,S.schools[i.school]?.en||S.schools[i.school]?.name||"General",i.school?(CERD[i.school]||i.school):"",issCatName(issCat(i)),i.type,i.text,i.fix||"",i.owner,i.status==="closed"?"Closed":"Open",(await recordFiles("issue",i)).length]);exportXLSX("Issues_Log.xlsx",[["Issues",rows]],true)}catch(e){toast("Not downloaded: "+(e.message||e.code))}return}
   if(t.id==="xlsWt"){const rows=[["Date","Item","Waybill kg","Received kg","Returned to supplier kg","Note"]];S.weights.slice().sort((a,b)=>a.date.localeCompare(b.date)).forEach(w=>{const x=w.code?wtRows(w.date).find(r=>r.k===w.code):null;rows.push([w.date,w.item,x&&x.exp!=null?x.exp:"",w.in??"",x?x.ret:"",w.note||""])});exportXLSX("FV_Weights_Waste_Returns.xlsx",[["Weights",rows]],true);return}
   const ed=t.closest("[data-editdrv]");if(ed){if(!canEditTab("drv"))return;S.editDrv=ed.dataset.editdrv;render();return}
   const tk=t.closest("[data-trkind]");if(tk){S.trKind=tk.dataset.trkind;render();return}
@@ -1899,9 +1906,10 @@ document.addEventListener("click",async e=>{
   const sv=t.closest("[data-savedrv]");if(sv){const id=sv.dataset.savedrv;const patch=isKit(S.drivers[id])?{en:$("#e_en").value.trim(),name:$("#e_name").value.trim(),supervisor:$("#k_sup").value.trim(),drivers:$("#k_drv").value.split("\n").map(x=>x.trim()).filter(Boolean),note:$("#e_note").value.trim()}:{en:$("#e_en").value.trim(),name:$("#e_name").value.trim(),phone:$("#e_phone").value.trim(),note:$("#e_note").value.trim(),flag:$("#e_flag").checked};Object.assign(S.drivers[id],patch);S.editDrv=null;render();if(S.db)S.db.collection("drivers").doc(id).update(patch).then(()=>toast("Saved")).catch(()=>toast("Not saved"));return}
   const ei=t.closest("[data-editiss]");if(ei){const i=S.issues.find(x=>x._id===ei.dataset.editiss);if(!i)return;S.editIss=i._id;
     const setSel=(id,v)=>{const s=$(id);if(v&&![...s.options].some(o=>o.value===v)){const o=document.createElement("option");o.textContent=v;o.value=v;s.appendChild(o)}s.value=v||""};
-    $("#i_date").value=i.date||todayISO();$("#i_sq").value="";[...$("#i_school").options].forEach(o=>o.hidden=false);setSel("#i_school",i.school||"");setSel("#i_type",i.type);setSel("#i_owner",i.owner);$("#i_text").value=i.text||"";$("#i_fix").value=i.fix||"";
+    $("#i_date").value=i.date||todayISO();$("#i_sq").value="";[...$("#i_school").options].forEach(o=>o.hidden=false);setSel("#i_school",i.school||"");setSel("#i_cat",issCat(i));setSel("#i_type",i.type);setSel("#i_owner",i.owner);$("#i_text").value=i.text||"";$("#i_fix").value=i.fix||"";
     $("#i_btn").textContent="Save changes";$("#i_cancel").hidden=false;$("#issForm").scrollIntoView({behavior:"smooth"});return}
   if(t.id==="i_cancel"){S.editIss=null;$("#issForm").reset();$("#i_date").value=todayISO();$("#i_btn").textContent="Log issue";t.hidden=true;return}
+  const ic=t.closest("[data-isscat]");if(ic){S.issCat=ic.dataset.isscat;render();return}
   const ti=t.closest("[data-toggleiss]");if(ti){const i=S.issues.find(x=>x._id===ti.dataset.toggleiss);if(!i)return;const st=i.status==="closed"?"open":"closed";i.status=st;render();if(S.db)S.db.collection("issues").doc(i._id).update({status:st,closedAt:st==="closed"?new Date().toISOString():null}).catch(()=>toast("Not saved"));return}
   const dw=t.closest("[data-delwt]");if(dw){if(!dw.dataset.armed){dw.dataset.armed="1";dw.textContent="Sure?";return}const id=dw.dataset.delwt;S.weights=S.weights.filter(w=>w._id!==id);render();if(S.db)S.db.collection("weights").doc(id).delete().catch(()=>toast("Not deleted"));return}
 });
@@ -1913,7 +1921,7 @@ document.addEventListener("submit",async e=>{
     const btn=$("#i_btn"),stat=$("#i_stat");btn.disabled=true;const files=Array.from($("#i_photos")?.files||[]);const photos=[];
     try{
       if(files.length){if(!S.assets)throw{message:"Photo upload not available"};for(const [n,f] of files.entries()){stat.textContent=`Uploading photo ${n+1} of ${files.length}…`;const r=await S.assets.upload(f);photos.push(r.id)}}
-      const rec={date:$("#i_date").value,school:$("#i_school").value,type:$("#i_type").value,owner:$("#i_owner").value,text:$("#i_text").value.trim(),fix:$("#i_fix").value.trim()};
+      const rec={date:$("#i_date").value,school:$("#i_school").value,cat:$("#i_cat").value,type:$("#i_type").value,owner:$("#i_owner").value,text:$("#i_text").value.trim(),fix:$("#i_fix").value.trim()};
       if(S.editIss){const old=S.issues.find(x=>x._id===S.editIss);rec.photos=[...((old&&old.photos)||[]),...photos];rec.editedAt=new Date().toISOString();await S.db.collection("issues").doc(S.editIss).update(rec);S.editIss=null;$("#i_btn").textContent="Log issue";$("#i_cancel").hidden=true;toast("Changes saved")}
       else{await S.db.collection("issues").add(Object.assign(rec,{photos,status:"open",at:new Date().toISOString()}));toast("Issue logged")}
       e.target.reset();$("#i_date").value=todayISO();[...$("#i_school").options].forEach(o=>o.hidden=false);stat.textContent="";
