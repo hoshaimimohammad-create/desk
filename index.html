@@ -1009,6 +1009,11 @@ function ktrCalc(wk,kit){const W=ktrW(wk),ds=ktrWkDays(wk),kd=S.drivers[kit]||{}
 const ktrSch=(W,r,d)=>{const x=(((W.s||{})[r.k]||{})[d]);return x?(r.schools||[]).filter(id=>x.includes(id)):(r.schools||[]).slice()};
 const ktrDesc=l=>`Transportation of prepared meals (sandwiches) from ${l.ken} to: ${l.sch.map(sNm).join(", ")} · Route ${l.k} (${l.sh})${l.note?" · "+l.note:""}`;
 const ktrRem=l=>KDAYS[ktrWkDays(wkStart(l.d)).indexOf(l.d)]+" "+fdate(l.d);
+/* His rule (24 Dec): in the weekly PO the same trip (same route, same schools) repeated in the week is ONE line with its count,
+   and no date in the remarks. The day-by-day detail (one line per trip with its date) goes in the weekly SCN. */
+function ktrGroups(c){const G=new Map();c.lines.forEach(l=>{const key=l.k+"|"+l.sch.join(",");let g=G.get(key);
+    if(!g){g=Object.assign({},l,{q:0,t:0,note:"",days:[]});G.set(key,g)}g.q+=1;g.t=g.p==null?null:g.p*g.q;g.days.push(l.d)});
+  return [...G.values()].sort((a,b)=>a.k<b.k?-1:a.k>b.k?1:a.days[0]<b.days[0]?-1:1)}
 const ktrLabel=wk=>{const ds=ktrWkDays(wk);return fdate(ds[0])+" to "+fdate(ds[5])};
 function ktrSave(wk,fn){S.ktr=S.ktr||{};S.ktr.w=S.ktr.w||{};const W=S.ktr.w[wk]=Object.assign({t:{},rem:{}},S.ktr.w[wk]||{});fn(W);render();
   if(S.db)S.db.collection("settings").doc("ktr").set(S.ktr).then(()=>toast("Saved")).catch(()=>toast("Not saved"))}
@@ -1028,7 +1033,8 @@ function renderKTR(){const rs=ktrRoutes(),can=!S.pages?S.full:canEditTab("po");
     return `<div class="card" style="margin-top:10px"><b>🏫 ${esc(ek)} (${esc(r.sh)}) · ${esc(dayName(ed))}: schools that got meals this day</b><div class="bar" style="flex-wrap:wrap">${(r.schools||[]).map(id=>`<label class="chip"><input type="checkbox" data-ktrsch="${esc(ek)}|${ed}|${esc(id)}"${on.includes(id)?" checked":""}${dis}> ${esc(sNm(id))}</label>`).join("")}<button class="chip" type="button" data-ktred="">Close</button></div></div>`})()}</section>
   <section class="group"><div class="ghead"><h3>📄 One PO for the week · all kitchens · ${esc(ktrLabel(wk))}</h3><span class="meta">${c.trips} trips</span></div>
   <div class="bar"><button class="btn" type="button" data-ktrdl="${wk}|"${c.lines.length?"":" disabled"}>⬇ Excel · week ${esc(ktrLabel(wk))}</button></div></section>
-  ${!c.lines.length?`<div class="empty">No trips ticked this week.</div>`:ktrFormHTML(c)}`}
+  ${!c.lines.length?`<div class="empty">No trips ticked this week.</div>`:ktrFormHTML(c)+`<details class="card"><summary><b>SCN · ${c.trips} trips, day by day</b> <small>(in the Excel, sheet Kitchen Transport SCN)</small></summary><div style="overflow-x:auto"><table class="sumt" style="width:100%;border-collapse:collapse"><thead><tr><th>#</th><th style="text-align:left">Day</th><th style="text-align:left">Trip</th></tr></thead><tbody>
+  ${c.lines.map((l,i)=>`<tr><td>${i+1}</td><td style="text-align:left" dir="ltr">${esc(ktrRem(l))}</td><td style="text-align:left">${esc(ktrDesc(l))}</td></tr>`).join("")}</tbody></table></div></details>`}`}
 function ktrFormHTML(c){const m=x=>x==null?"":money(x),T=c.priced;
   return `<div class="pf-wrap"><table class="pf" dir="rtl"><tr><td colspan="9" class="pf-title"><img src="${$(".brand img")?$(".brand img").src:""}" alt="HAND" class="pf-logo">أمر شراء &nbsp;&nbsp;&nbsp; Purchase Order</td></tr>
   <tr><th colspan="2">PO No. رقم أمر الشراء</th><td colspan="3"></td><th colspan="2">Purchafe Order Date تاريخ أمر شراء</th><td colspan="2" dir="ltr">${fdate(isoOf(prevDay(c.wk)))}</td></tr>
@@ -1038,7 +1044,7 @@ function ktrFormHTML(c){const m=x=>x==null?"":money(x),T=c.priced;
   <tr><th colspan="2">Supplier Commercial Name<br>الاسم التجاري للمورد</th><td colspan="3"></td><th colspan="2">Contact Person اسم شخص الاتصال</th><td colspan="2"></td></tr>
   <tr class="pf-gap"><td colspan="9"></td></tr>
   <tr class="pf-h"><th>Item No.<br>رقم المادة</th><th colspan="2">Description of Goods / Services<br>وصف المواد / الخدمات المطلوبة</th><th>QTY required<br>الكمية المطلوبة</th><th>Unit / Form الوحدة</th><th>Currency<br>العملة</th><th>Unit Price<br>سعر الوحدة</th><th>Total Price<br>السعر الكامل</th><th>Remarks<br>ملاحظات</th></tr>
-  ${c.lines.map((l,i)=>`<tr><td>${i+1}</td><td colspan="2" class="pf-desc">${esc(ktrDesc(l))}</td><td dir="ltr">${l.q}</td><td>trip</td><td>USD</td><td dir="ltr">${m(l.p)}</td><td dir="ltr">${m(l.t)}</td><td>${esc(ktrRem(l))}</td></tr>`).join("")}
+  ${ktrGroups(c).map((l,i)=>`<tr><td>${i+1}</td><td colspan="2" class="pf-desc">${esc(ktrDesc(l))}</td><td dir="ltr">${l.q}</td><td>trip</td><td>USD</td><td dir="ltr">${m(l.p)}</td><td dir="ltr">${m(l.t)}</td><td></td></tr>`).join("")}
   ${sumRow("Subtotal المجموع",T?m(c.sub):"")}${sumRow("Sales tax / TVA ضريبة المبيعات",T?m(c.tva):"")}${sumRow("Delivery charge قيمة الشحن","")}${sumRow("Discount حسم على الفاتورة","")}${sumRow("Total Price السعر الكامل",T?"<b>"+m(c.total)+"</b>":"")}
   <tr class="pf-gap"><td colspan="9"></td></tr>
   <tr class="pf-h"><th colspan="5">منظمة هاند<br>HAND Organization</th><th colspan="4">المورد<br>Supplier</th></tr>
@@ -1060,7 +1066,27 @@ function ktrGrow(x,extra){if(extra<=0)return x;
   x=x.replace(/<mergeCells count="(\d+)">/,(m,n)=>`<mergeCells count="${+n+extra}">${mc}`);
   x=x.replace(/sqref="([^"]+)"/g,(m,r)=>`sqref="${sh(r)}"`);
   return x.replace(/<dimension ref="A1:([A-Z]+)(\d+)"\/>/,(m,c,n)=>`<dimension ref="A1:${c}${+n+extra}"/>`)}
-async function ktrBuild(wk,kit){const c=ktrCalc(wk,kit),n=c.lines.length,e=Math.max(0,n-1);
+/* Copies row src of a sheet "extra" times right under it; the rows below, merged cells, validations and size move down. */
+function xGrowAfter(x,src,extra){if(extra<=0)return x;const sh=n=>+n>src?+n+extra:+n,shRef=ref=>ref.replace(/(\$?)([A-Z]+)(\$?)(\d+)/g,(m,a,c,b,n)=>a+c+b+sh(n));
+  x=x.replace(/<row r="(\d+)"([^>]*?)(\/>|>([\s\S]*?)<\/row>)/g,(m,n,at,end,body)=>{if(+n<=src)return m;const nn=+n+extra;if(end==="/>")return `<row r="${nn}"${at}/>`;
+    body=body.replace(/<c r="([A-Z]+)(\d+)"/g,(q,c)=>`<c r="${c}${nn}"`).replace(/<f>([\s\S]*?)<\/f>/g,(q,f)=>"<f>"+shRef(f)+"</f>");return `<row r="${nn}"${at}>${body}</row>`});
+  const rs=x.match(new RegExp('<row r="'+src+'"[^>]*>[\\s\\S]*?<\\/row>'))[0];let add="";
+  for(let k=1;k<=extra;k++){const rn=src+k;add+=rs.replace('<row r="'+src+'"','<row r="'+rn+'"').replace(new RegExp('<c r="([A-Z]+)'+src+'"','g'),'<c r="$1'+rn+'"').replace(/<f>[\s\S]*?<\/f>/g,"").replace(/<v>[\s\S]*?<\/v>/g,"").replace(/ t="(str|s|inlineStr)"/g,"")}
+  x=x.replace(rs,()=>rs+add);
+  const mS=[...x.matchAll(new RegExp('<mergeCell ref="([A-Z]+)'+src+':([A-Z]+)'+src+'"/>','g'))].map(m=>[m[1],m[2]]);
+  x=x.replace(/<mergeCell ref="([^"]+)"\/>/g,(m,r)=>`<mergeCell ref="${shRef(r)}"/>`);
+  let mc="";for(let k=1;k<=extra;k++)mS.forEach(([a,b])=>mc+=`<mergeCell ref="${a}${src+k}:${b}${src+k}"/>`);
+  x=x.replace(/<mergeCells count="(\d+)">/,(m,n)=>`<mergeCells count="${+n+extra*mS.length}">${mc}`);
+  x=x.replace(/sqref="([^"]+)"/g,(m,r)=>`sqref="${shRef(r)}"`).replace(/<formula1>([^<]+)<\/formula1>/g,(m,f)=>`<formula1>${shRef(f)}</formula1>`);
+  return x.replace(/<dimension ref="A1:([A-Z]+)(\d+)"\/>/,(m,c,n)=>`<dimension ref="A1:${c}${+n+extra}"/>`)}
+/* Weekly SCN of the kitchen transport: one line per trip, with its day in "Actual completion date". */
+function ktrScnFill(x,c){const L=c.lines,e=Math.max(0,L.length-1);x=xGrowAfter(x,5,e).replace(/(<f>[^<]*<\/f>)<v>[^<]*<\/v>/g,"$1");
+  const ds=L.map(l=>l.d).sort();x=xSet(x,"D2","");x=xSet(x,"D3","");x=xSet(x,"H3","");x=xSet(x,"H2",ds.length?xdate(ds[ds.length-1]):"");
+  L.forEach((l,i)=>{const r=5+i,t=ktrDesc(l);x=xSet(x,"A"+r,i+1);x=xSet(x,"B"+r,t);x=xSet(x,"F"+r,ktrRem(l));x=xSet(x,"H"+r,"Accepted / مقبول");x=xSet(x,"I"+r,"");
+    const h=15*Math.ceil(t.length/45)+10;x=x.replace(new RegExp('(<row r="'+r+'"[^>]*? ht=")([^"]*)'),(m,a)=>a+h)});
+  x=xSet(x,"A"+(7+e),`Weekly SCN · ${ktrLabel(c.wk)} · ${c.ken} · ${c.trips} trips, one line per trip with its day.`);x=xSet(x,"H"+(11+e),"");
+  return xSet(x,"G"+(8+e),"Yes / نعم")}
+async function ktrBuild(wk,kit){const c=ktrCalc(wk,kit),G=ktrGroups(c),n=G.length,e=Math.max(0,n-1),se=Math.max(0,c.lines.length-1);
   const bin=Uint8Array.from(atob(PO_TPL),ch=>ch.charCodeAt(0));const zip=await JSZip.loadAsync(bin);
   let x=await zip.file("xl/worksheets/sheet3.xml").async("string");x=ktrGrow(x,e);
   x=x.replace(/(<f>[^<]*<\/f>)<v>[^<]*<\/v>/g,"$1");
@@ -1069,15 +1095,16 @@ async function ktrBuild(wk,kit){const c=ktrCalc(wk,kit),n=c.lines.length,e=Math.
   const fx=(x,ref,f,v)=>{x=xSet(x,ref,null);return x.replace(new RegExp('<c r="'+ref+'"([^>]*?)/>'),(m,at)=>`<c r="${ref}"${at.replace(/\s*t="[^"]*"/,"")}><f>${f}</f>${fv(v)}</c>`)};
   const fval=(x,ref,v)=>x.replace(new RegExp('(<c r="'+ref+'"[^>]*><f>[^<]*</f>)(</c>)'),(m,a,b)=>a+fv(c.priced?v:null)+b);
   x=xSet(x,"C2","");x=xSet(x,"C3","");x=xSet(x,"H2",xdate(isoOf(prevDay(wk))));x=xSet(x,"C5",ktrLabel(wk));x=xSet(x,"H5","Weekly PO · "+c.ken+" · "+c.trips+" trips");x=xSet(x,"C6","");x=xSet(x,"H6","");
-  c.lines.forEach((l,i)=>{const r=9+i;x=xSet(x,"A"+r,String(i+1));x=xSet(x,"B"+r,ktrDesc(l));x=xSet(x,"D"+r,l.q);x=xSet(x,"E"+r,"trip");x=xSet(x,"F"+r,"USD");x=xSet(x,"G"+r,l.p==null?"":l.p);x=fx(x,"H"+r,"G"+r+"*D"+r,l.t);x=xSet(x,"I"+r,ktrRem(l));
+  G.forEach((l,i)=>{const r=9+i;x=xSet(x,"A"+r,String(i+1));x=xSet(x,"B"+r,ktrDesc(l));x=xSet(x,"D"+r,l.q);x=xSet(x,"E"+r,"trip");x=xSet(x,"F"+r,"USD");x=xSet(x,"G"+r,l.p==null?"":l.p);x=fx(x,"H"+r,"G"+r+"*D"+r,l.t);x=xSet(x,"I"+r,"");
     /* long school lists need a taller row, or the last line is cut off (about 33 letters a line, 15 pt each) */
     const h=15*Math.ceil(ktrDesc(l).length/33)+5;x=x.replace(new RegExp('(<row r="'+r+'"[^>]*? ht=")([^"]*)'),(m,a,o)=>a+Math.max(+o,h))});
   x=xSet(x,"H"+(17+e),"");x=xSet(x,"H"+(18+e),"");
   x=fval(x,"H"+(10+e),c.sub);x=fval(x,"H"+(11+e),c.tva);x=fval(x,"H"+(14+e),c.total);zip.file("xl/worksheets/sheet3.xml",x);
-  let wbx=await zip.file("xl/workbook.xml").async("string");
-  wbx=wbx.replace(/('Transportation PO'!\$A\$1:\$I\$)(\d+)/,(m,a,r)=>a+(+r+e));
-  wbx=wbx.replace(/<sheet name="([^"]+)"([^>]*?)\/>/g,(a,nm,r)=>`<sheet name="${nm==="Transportation PO"?"Kitchen Transport PO":nm}"${r.replace(/\s*state="[^"]*"/,"")}${nm==="Transportation PO"?"":' state="hidden"'}/>`)
-    .replace(/'Transportation PO'!/g,"'Kitchen Transport PO'!")
+  zip.file("xl/worksheets/sheet4.xml",ktrScnFill(await zip.file("xl/worksheets/sheet4.xml").async("string"),c));
+  let wbx=await zip.file("xl/workbook.xml").async("string");const KN={"Transportation PO":"Kitchen Transport PO","Transportation SCN":"Kitchen Transport SCN"};
+  wbx=wbx.replace(/('Transportation PO'!\$A\$1:\$I\$)(\d+)/,(m,a,r)=>a+(+r+e)).replace(/('Transportation SCN'!\$A\$1:\$I\$)(\d+)/,(m,a,r)=>a+(+r+se));
+  wbx=wbx.replace(/<sheet name="([^"]+)"([^>]*?)\/>/g,(a,nm,r)=>`<sheet name="${KN[nm]||nm}"${r.replace(/\s*state="[^"]*"/,"")}${KN[nm]?"":' state="hidden"'}/>`)
+    .replace(/'Transportation PO'!/g,"'Kitchen Transport PO'!").replace(/'Transportation SCN'!/g,"'Kitchen Transport SCN'!")
     .replace(/activeTab="\d+"/,'activeTab="2"').replace(/<calcPr([^>]*?)\/>/,(a,r)=>'<calcPr'+r.replace(/\s*fullCalcOnLoad="[^"]*"/,"")+' fullCalcOnLoad="1"/>');
   zip.file("xl/workbook.xml",wbx);
   for(let i=1;i<=4;i++){const p="xl/worksheets/sheet"+i+".xml";let s=await zip.file(p).async("string");s=s.replace(/(<sheetView[^>]*?)\s*tabSelected="1"/,"$1");if(i===3)s=s.replace(/<sheetView /,'<sheetView tabSelected="1" ');zip.file(p,s)}
