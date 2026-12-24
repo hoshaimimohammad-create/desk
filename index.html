@@ -949,7 +949,7 @@ function renderPOAny(kind){const tr=kind==="tr";
   <div class="bar" style="flex-wrap:wrap;align-items:center"><label>From <select data-porf>${opt(md.includes(o.from)?o.from:md.find(d=>d>=o.from)||md[0])}</select></label><label>To <select data-port>${opt(md.includes(o.to)?o.to:md.filter(d=>d<=o.to).pop()||md[md.length-1])}</select></label>
   <button class="btn" type="button" data-porgo>Show</button>${S.poR?`<button class="btn ghost" type="button" data-porx>✕ Clear From – To</button>`:""}</div></section>`;
   const orders=[...new Map(inWk.filter(d=>d>=PO_ORDER_FROM).map(d=>{const x=poOrderOf(d);return [x.from+"|"+x.to,x]})).values()].map(x=>poCalcR(x.from,x.to)).filter(x=>x.days.length);
-  const wkSec=`<div class="bar"><button class="btn" type="button" data-pomonth="${mon}" data-kind="${kind}">⬇ Whole month · ${esc(monName(mon))} (${tr?"Transportation":"Snack"} PO, ZIP)</button></div>
+  const wkSec=`<div class="bar" style="flex-wrap:wrap"><button class="btn" type="button" data-pomonth="${mon}" data-kind="all">⬇ Whole month · ${esc(monName(mon))} · ALL POs (Snack + Transportation + Kitchen, ZIP)</button><button class="btn ghost" type="button" data-pomonth="${mon}" data-kind="${kind}">⬇ ${tr?"Transportation":"Snack"} POs only (ZIP)</button></div>
   <section class="group"><div class="ghead"><h3>📁 ${esc(monName(mon))} › Week ${wn}</h3><span class="meta">${inWk.length} أيام · ${orders.length?"ملف لكل توداية":"ملف لكل نهار"}</span></div>
   ${inWk.filter(d=>d<PO_ORDER_FROM).map(d=>{const x=poCalc(d);return `<div class="row po-day${!R&&d===S.day?" sel":""}"><div class="nm"><b>${esc(dayName(d))}</b><small dir="ltr" style="text-align:right">${x.parcels} parcels · $${money(tr?x.trTotal:x.total)}${!tr&&x.miss.length?` · <span class="warn-t">kg missing</span>`:""}</small></div><div class="pills"><button class="chip" data-day="${d}">شوف</button><button class="chip" data-podl="${d}" data-kind="${kind}">⬇ Excel</button></div></div>`}).join("")}
   ${orders.map(x=>`<div class="row po-day${R&&!S.poR&&x.d===c.d&&x.to===c.to?" sel":""}"><div class="nm"><b>📦 <span dir="ltr">${esc(lbR(x))}</span></b><small dir="ltr" style="text-align:right">${x.days.length} days · ${x.parcels.toLocaleString("en-US")} snacks · $${money(tr?x.trTotal:x.total)}${!tr&&x.miss.length?` · <span class="warn-t">kg missing</span>`:""}</small></div><div class="pills"><button class="chip" data-day="${x.d}">شوف</button><button class="chip" data-pordl="${kind}|${x.d}|${x.to}">⬇ Excel</button></div></div>`).join("")}</section>`;
@@ -1031,6 +1031,7 @@ function renderKTR(){const rs=ktrRoutes(),can=!S.pages?S.full:canEditTab("po");
   <tr><td colspan="2"><b>Total</b></td>${ds.map(d=>`<td><b>${rs.filter(r=>((W.t||{})[r.k]||[]).includes(d)).length||"-"}</b></td>`).join("")}<td><b>${c.trips}</b></td><td></td></tr></tbody></table></div>
   ${(()=>{if(!S.ktrEd)return "";const [ek,ed]=S.ktrEd.split("|"),r=rs.find(x=>x.k===ek);if(!r||!((W.t||{})[ek]||[]).includes(ed))return "";const on=ktrSch(W,r,ed);
     return `<div class="card" style="margin-top:10px"><b>🏫 ${esc(ek)} (${esc(r.sh)}) · ${esc(dayName(ed))}: schools that got meals this day</b><div class="bar" style="flex-wrap:wrap">${(r.schools||[]).map(id=>`<label class="chip"><input type="checkbox" data-ktrsch="${esc(ek)}|${ed}|${esc(id)}"${on.includes(id)?" checked":""}${dis}> ${esc(sNm(id))}</label>`).join("")}<button class="chip" type="button" data-ktred="">Close</button></div></div>`})()}</section>
+  <div class="bar"><button class="btn" type="button" data-pomonth="${ktrWkDays(wk)[3].slice(0,7)}" data-kind="all">⬇ Whole month · ${esc(monName(ktrWkDays(wk)[3].slice(0,7)))} · ALL POs (Snack + Transportation + Kitchen, ZIP)</button></div>
   <section class="group"><div class="ghead"><h3>📄 One PO for the week · all kitchens · ${esc(ktrLabel(wk))}</h3><span class="meta">${c.trips} trips</span></div>
   <div class="bar"><button class="btn" type="button" data-ktrdl="${wk}|"${c.lines.length?"":" disabled"}>⬇ Excel · week ${esc(ktrLabel(wk))}</button></div></section>
   ${!c.lines.length?`<div class="empty">No trips ticked this week.</div>`:ktrFormHTML(c)+`<details class="card"><summary><b>SCN · ${c.trips} trips, day by day</b> <small>(in the Excel, sheet Kitchen Transport SCN)</small></summary><div style="overflow-x:auto"><table class="sumt" style="width:100%;border-collapse:collapse"><thead><tr><th>#</th><th style="text-align:left">Day</th><th style="text-align:left">Trip</th></tr></thead><tbody>
@@ -1174,7 +1175,7 @@ function renderPOM(){
   if(!S.pomMon||!mons.includes(S.pomMon))S.pomMon=mons.includes(todayISO().slice(0,7))?todayISO().slice(0,7):mons[mons.length-1];
   const m=S.pomMon,parts=pomParts(m).map(([t,a,b])=>[t,pomCalc(m,a,b)]),all=parts[2][1],$m=x=>"$"+money(x),f=n=>Number(n||0).toLocaleString("en-US",{maximumFractionDigits:2});
   const p1=parts[0][1];
-  return `${ymBar(mons,m,"data-pommon")}<div class="bar"><button class="btn" type="button" id="pomXls">⬇ Excel</button></div>
+  return `${ymBar(mons,m,"data-pommon")}<div class="bar" style="flex-wrap:wrap"><button class="btn" type="button" id="pomXls">⬇ Excel</button><button class="btn" type="button" data-pomonth="${m}" data-kind="all">⬇ ALL POs of ${esc(monName(m))} (Snack + Transportation + Kitchen, ZIP)</button></div>
   <p class="status-line">Reconciliation periods: 1–15 and 16–end of month, then the whole month. Days until today only. Same quantities and prices as the daily PO.</p>
   ${all.miss.length?`<p class="warn-t">⚠ Pieces per kg missing for: ${esc(all.miss.join(", "))}</p>`:""}
   ${parts.map(([t,c],k)=>pomBlock(t,c,k===2)).join("")}
@@ -1283,20 +1284,27 @@ async function poDownloadR(R,kind){
   try{await S.downloads.save({filename:poNameR(R,kind),data:buf});toast("نزل الملف")}catch(e){if(e.code!=="declined")toast("Not downloaded: "+(e.message||e.code))}
 }
 /* Whole month: one ZIP with every delivery day's file (up to today), in week folders like the page. */
+/* Adds one PO kind of a month to a ZIP: a file per day before 14 Dec, a file per order from 14 Dec. */
+async function poMonthAdd(out,mon,kind,dir){const t=todayISO(),days=sortedDays().filter(d=>d>=PO_FROM&&d.slice(0,7)===mon&&d<=t&&dayRows(d).length);
+  const wks=[...new Set(sortedDays().filter(d=>d>=PO_FROM&&d.slice(0,7)===mon).map(wkStart))],seen=new Set();let nf=0;
+  for(const d of days){const w=dir+"Week "+(wks.indexOf(wkStart(d))+1)+"/";
+    if(d<PO_ORDER_FROM){out.file(w+poName(d,kind),await poBuild(d,kind));nf++;continue}
+    const o=poOrderOf(d),k=o.from+"|"+o.to;if(seen.has(k))continue;seen.add(k);out.file(w+poNameR(o,kind),await poBuild(d,kind,o));nf++}
+  return {nf,last:days[days.length-1]||""}}
+/* The kitchen weeks of a month: weeks whose Thursday is in the month, with trips. */
+const ktrMonthWeeks=mon=>[...new Set(Object.keys((S.ktr||{}).w||{}))].filter(wk=>wk>=KTR_FROM&&ktrWkDays(wk)[3].slice(0,7)===mon&&ktrCalc(wk).lines.length).sort();
+/* His ask (24 Dec): ONE button for the whole month: Snack POs + Transportation POs + Kitchen transport POs in one ZIP. */
 async function poMonthDownload(mon,kind){
   if(!S.downloads){toast("Download is not available here");return}
   try{await loadJs("https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js",()=>window.JSZip)}catch(e){toast("ما قدر يحمّل المكتبة");return}
-  const t=todayISO(),days=sortedDays().filter(d=>d>=PO_FROM&&d.slice(0,7)===mon&&d<=t&&dayRows(d).length);
-  if(!days.length){toast("No delivery days in this month yet");return}
-  const wks=[...new Set(sortedDays().filter(d=>d>=PO_FROM&&d.slice(0,7)===mon).map(wkStart))];
+  const all=kind==="all",kw=all?ktrMonthWeeks(mon):[];
   toast("Preparing the files…");
-  try{const out=new JSZip();
-    const seen=new Set();let nf=0;
-    for(const d of days){const w="Week "+(wks.indexOf(wkStart(d))+1)+"/";
-      if(d<PO_ORDER_FROM){out.file(w+poName(d,kind),await poBuild(d,kind));nf++;continue}
-      const o=poOrderOf(d),k=o.from+"|"+o.to;if(seen.has(k))continue;seen.add(k);out.file(w+poNameR(o,kind),await poBuild(d,kind,o));nf++}
+  try{const out=new JSZip();let nf=0,last="";
+    for(const k of all?["po","tr"]:[kind]){const r=await poMonthAdd(out,mon,k,all?(k==="tr"?"Transportation PO/":"Snack PO/"):"");nf+=r.nf;if(r.last>last)last=r.last}
+    for(const wk of kw){out.file("Kitchen Transport PO/"+ktrFile(wk,ktrCalc(wk)),await ktrBuild(wk));nf++}
+    if(!nf){toast("No delivery days in this month yet");return}
     const buf=await out.generateAsync({type:"uint8array",compression:"DEFLATE"});
-    await S.downloads.save({filename:(kind==="tr"?"Transportation_PO_":"Snack_PO_")+monName(mon).replace(/\s+/g,"_")+"_until_"+days[days.length-1]+".zip",data:buf});toast(nf+" files downloaded")}
+    await S.downloads.save({filename:(all?"All_POs_":kind==="tr"?"Transportation_PO_":"Snack_PO_")+monName(mon).replace(/\s+/g,"_")+(last?"_until_"+last:"")+".zip",data:buf});toast(nf+" files downloaded")}
   catch(e){if(e.code!=="declined")toast("Not downloaded: "+(e.message||e.code))}
 }
 /* Snack Po sheet: the 20 item rows are rows 9-28 (line i = row 9+i). Lines that were not ordered are DELETED (not hidden):
