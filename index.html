@@ -263,7 +263,13 @@ function dayMoves(){Object.entries(S.days).forEach(([d,D])=>Object.entries(D.mv|
 function dayRows(d){return (S.days[d]?.rows||[]).filter(r=>S.schools[r.id]&&!rec(d,r.id).skip)}
 /* PO quantity = the order. When the tracker shows only what the school received, the waybill keeps "sent" (the order total);
    the PO uses it (items scaled in proportion) and the GRN/SCN deduct the return. */
-function poR(d,r){if(isND(d,r.id))return ndRow(d,r);return sentRow(d,r)}
+/* His rule (22 Dec, from January 2027; December and before keep the returns in the GRN/SCN): WFP does not count returns, so the PO counts only what the school took (sent minus returned).
+   No returns in the GRN or the SCN; the return stays only as a note under the school on the Waybills page. Nov stays as is. */
+const PO_RCV_FROM="2027-01-01";
+const inRcv=d=>d>=PO_RCV_FROM;
+function rcvPO(d,r){return inRcv(d)&&!isND(d,r.id)&&!rec(d,r.id).skip&&!!retOf(d,r)}
+function retDed(d,r){return inRcv(d)?null:retOf(d,r)}
+function poR(d,r){if(isND(d,r.id))return ndRow(d,r);if(rcvPO(d,r))return rcvRow(d,r);return sentRow(d,r)}
 function sentRow(d,r){const s=Math.round(+rec(d,r.id).sent||0),tot=(r.am||0)+(r.pm||0);if(!s||!tot||s===tot)return r;
   const it={};Object.entries(r.it||{}).forEach(([k,v])=>it[k]=Math.round(v*s/tot));const am=Math.round((r.am||0)*s/tot);return {...r,am,pm:s-am,it,sentFix:tot}}
 /* His rule (8 Dec): the part of a school's order that never reached the school (e.g. AM shift closed, snow) is cancelled
@@ -376,8 +382,8 @@ function daySumHTML(d,rows0){const rows=rows0.map(r=>rcvRow(d,r));
   ${xtraDayHTML(d)}${S.days[d]&&S.days[d].note?`<div class="flag" style="margin-top:10px;white-space:pre-line"><b>📝 Note on this day's total:</b>\n${esc(S.days[d].note)}</div>`:""}
   <p class="status-line">${S.days[d]?.src==="order"?"From the order file (the Waybill Tracker is not filled yet).":"From the Waybill Tracker."} <button class="chip" type="button" data-jump="top">↑ Top</button></p></section>`}
 /* Bottom of the Waybills day: every return of the day with details, so Sent (PO) - returned = received = Waybill Tracker total. */
-function dayRetHTML(d,rows0,rcv){const R=rows0.map(r=>poR(d,r)).map(r=>[r,retOf(d,r)]).filter(x=>x[1]);if(!R.length)return "";
-  const f=n=>Number(n||0).toLocaleString("en-US"),nm=id=>S.schools[id].en||S.schools[id].name,sent=rows0.reduce((a,r)=>{const p=poR(d,r);return a+(p.am||0)+(p.pm||0)},0),ret=R.reduce((a,[,o])=>a+o.n,0);
+function dayRetHTML(d,rows0,rcv){const P=r=>rcvPO(d,r)?sentRow(d,r):poR(d,r),R=rows0.map(r=>P(r)).map(r=>[r,retOf(d,r)]).filter(x=>x[1]);if(!R.length)return "";
+  const f=n=>Number(n||0).toLocaleString("en-US"),nm=id=>S.schools[id].en||S.schools[id].name,sent=rows0.reduce((a,r)=>{const p=P(r);return a+(p.am||0)+(p.pm||0)},0),ret=R.reduce((a,[,o])=>a+o.n,0);
   const ks=[...new Set(R.flatMap(([,o])=>Object.keys(o.it)))];
   return `<div style="border:2px solid var(--bad,#c0392b);border-radius:10px;padding:10px 12px;margin-top:12px;min-width:0"><h4 style="margin:0 0 6px">↩ Returns this day</h4>
   <div style="overflow-x:auto"><table class="sumt rett" style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left">School</th><th>Sent (PO)</th><th>Received</th><th>Returned</th>${ks.map(k=>`<th>${esc(INAME[k]||k)} returned</th>`).join("")}<th style="text-align:left">Reason</th></tr></thead><tbody>
@@ -828,13 +834,14 @@ function poWeighed(d,code){if(d<WT_MANUAL_FROM)return null;const w=(S.weights||[
   if(!w||w.in===""||w.in==null||!isFinite(+w.in))return null;const ret=w.ret===""||w.ret==null||!isFinite(+w.ret)?0:+w.ret;
   return {in:+w.in,ret,q:Math.max(0,r2(+w.in-ret))}}
 function poCalc(d){
-  const tot={};let parcels=0;
+  const tot={},rp={};let parcels=0;
+  const kg0=Object.assign({},PPK0,S.po.ppk||{}),rk={};dayRows(d).forEach(r=>{if(!rcvPO(d,r))return;Object.entries(retOf(d,r).it).forEach(([k,v])=>{rp[k]=(rp[k]||0)+v;if(kg0[k]>0)rk[k]=r2((rk[k]||0)+r2(v/kg0[k]))})});
   poRows(d).forEach(r=>{parcels+=(r.am||0)+(r.pm||0);Object.entries(r.it||{}).forEach(([k,v])=>tot[k]=(tot[k]||0)+v)});
   const kg=Object.assign({},PPK0,S.po.ppk||{}),miss=[];let fvkg=0,fvOk=true;
   const lines=PO_LINES.map(([code,name,u,price])=>{let q=0,note="";
     let src="";
     if(u==="kg"){const pcs=tot[code]||0;if(pcs){const w=poWeighed(d,code);
-      if(w){q=w.q;if(FV_SVC.includes(code))fvkg+=q;src="w";note="⚖ weighed: received "+w.in+" kg"+(w.ret?" − returned "+w.ret+" kg":"")+" ("+pcs+" pcs)"}
+      if(w){const rkc=rk[code]||0;q=Math.max(0,r2(w.q-rkc));if(FV_SVC.includes(code))fvkg+=q;src="w";note="⚖ weighed: received "+w.in+" kg"+(w.ret?" − returned "+w.ret+" kg":"")+(rkc?" − "+rkc+" kg ("+rp[code]+" pcs, Waybill Tracker received)":"")+" ("+pcs+" pcs)"}
       else if(kg[code]>0){q=r2(pcs/kg[code]);if(FV_SVC.includes(code))fvkg+=q;src="r";note="≈ range: "+pcs+" pcs ÷ "+kg[code]+" pcs/kg"}else{fvOk=false;miss.push(INAME[code]||code);note=pcs+" pcs · pieces per kg missing"}}}
     else if(u==="pc")q=tot[code]||0;
     else if(u==="parcel")q=parcels;
@@ -898,7 +905,7 @@ function renderPOAny(kind){const tr=kind==="tr";
   ${poFormHTML(c,kind)}
   ${tr?"":`${c.lines.some(l=>l.src)?`<p class="status-line">Fruits and vegetables: ⚖ = weighed (Received kg − Returned kg, Weights page) · ≈ = range (pieces ÷ pieces per kg, used when Received kg is empty).</p>`:""}<details class="card"><summary><small>كيف انحسبت الكميات</small></summary><small dir="ltr">${c.lines.filter(l=>l.note).map(l=>esc(l.name)+": "+esc(l.note)).join("<br>")||"—"}</small></details>`}`}
 function renderPO(){return renderPOAny("po")}
-function poRetBox(d){const kg=Object.assign({},PPK0,S.po.ppk||{}),R=poRows(d).map(r=>[r,retOf(d,r)]).filter(x=>x[1]),sk=skipRows(d);
+function poRetBox(d){const kg=Object.assign({},PPK0,S.po.ppk||{}),R=poRows(d).map(r=>[r,retDed(d,r)]).filter(x=>x[1]),sk=skipRows(d);
   if(!R.length&&!sk.length)return "";
   const ks=[...new Set(R.flatMap(([,o])=>Object.keys(o.it)))],tot={},nm=id=>S.schools[id].en||S.schools[id].name;
   const kgT=(k,v)=>{const l=PO_LINES.find(l=>l[0]===k);return l&&l[2]==="kg"&&kg[k]>0?` <small>(${r2(v/kg[k])} kg)</small>`:""};
@@ -1046,7 +1053,7 @@ function pomBlock(title,c,main){const $m=x=>"$"+money(x),f=n=>Number(n||0).toLoc
 /* Everything charged in the Snack PO for a returned snack comes back off: the goods, the F&V cleaning and sanitization (per kg)
    and the per-parcel services (wrapping, printing, bag, packaging). One entry per school, day and PO line. */
 function pomRets(days){const kg=Object.assign({},PPK0,S.po.ppk||{}),out=[];
-  days.forEach(d=>{let has=null;poRows(d).forEach(r=>{const o=retOf(d,r);if(!o)return;has=has||poCalc(d).lines;let fv=0;
+  days.forEach(d=>{let has=null;poRows(d).forEach(r=>{const o=retDed(d,r);if(!o)return;has=has||poCalc(d).lines;let fv=0;
     const add=(i,pcs,q)=>{const price=PO_LINES[i][3],cost=q*price,tva=i>=9?cost*TVA:0;
       out.push({d,school:S.schools[r.id]?.en||S.schools[r.id]?.name||r.id,item:PO_LINES[i][1],unit:POF.unit[i],pcs,q,price,cost,tva,after:cost+tva,why:o.why,svc:i>=14})};
     Object.entries(o.it).forEach(([k,pcs])=>{const i=PO_LINES.findIndex(l=>l[0]===k);if(i<0||i>=14||!pcs)return;const kgU=PO_LINES[i][2]==="kg",q=kgU?r2(pcs/(kg[k]||1)):pcs;if(kgU&&FV_SVC.includes(k))fv+=q;add(i,pcs,q)});
@@ -1054,7 +1061,7 @@ function pomRets(days){const kg=Object.assign({},PPK0,S.po.ppk||{}),out=[];
   return out}
 /* Returns are deducted twice: goods in the GRN, and transportation in the SCN (no transport is paid for snacks that did not arrive). */
 function retCalc(days){const G=pomRets(days),T=[];
-  days.forEach(d=>poRows(d).forEach(r=>{const o=retOf(d,r);if(!o)return;const cost=o.n*TRANS_PRICE;T.push({d,school:S.schools[r.id]?.en||S.schools[r.id]?.name||r.id,n:o.n,cost,tva:cost*TVA,after:cost*(1+TVA),why:o.why})}));
+  days.forEach(d=>poRows(d).forEach(r=>{const o=retDed(d,r);if(!o)return;const cost=o.n*TRANS_PRICE;T.push({d,school:S.schools[r.id]?.en||S.schools[r.id]?.name||r.id,n:o.n,cost,tva:cost*TVA,after:cost*(1+TVA),why:o.why})}));
   const gAfter=G.reduce((a,x)=>a+x.after,0),gDisc=gAfter*DISC,tAfter=T.reduce((a,x)=>a+x.after,0);
   return {G,T,gAfter,gDisc,gNet:gAfter-gDisc,tAfter,n:T.reduce((a,x)=>a+x.n,0),total:gAfter-gDisc+tAfter}}
 function pomRetBlock(days){const R=pomRets(days),$m=x=>"$"+money(x),f=n=>Number(n||0).toLocaleString("en-US",{maximumFractionDigits:2});
@@ -1158,7 +1165,7 @@ function grnGrow(x,extra){if(extra<=0)return x;
   x=x.replace(/sqref="([^"]+)"/g,(m,r)=>`sqref="${sh(r)}"`).replace(/<formula1>([^<]+)<\/formula1>/g,(m,f)=>`<formula1>${shAbs(f)}</formula1>`);
   x=x.replace(/<dimension ref="A1:([A-Z]+)(\d+)"\/>/,(m,c,n)=>`<dimension ref="A1:${c}${+n+extra}"/>`);
   return x}
-function scnFill(x,d,c){const R=poRows(d).map(r=>[r,retOf(d,r)]).filter(z=>z[1]),n=R.reduce((a,[,o])=>a+o.n,0),nm=id=>S.schools[id]?.en||S.schools[id]?.name||id,cost=n*TRANS_PRICE;
+function scnFill(x,d,c){const R=poRows(d).map(r=>[r,retDed(d,r)]).filter(z=>z[1]),n=R.reduce((a,[,o])=>a+o.n,0),nm=id=>S.schools[id]?.en||S.schools[id]?.name||id,cost=n*TRANS_PRICE;
   x=xSet(x,"H2",xdate(d));x=xSet(x,"F5",fdate(d));x=xSet(x,"H5","Accepted / مقبول");
   x=xSet(x,"I5",n?`Transportation PO: ${c.parcels} snacks. Delivered: ${c.parcels-n}. Not delivered (not to be charged): ${n}.`:`Delivered: ${c.parcels} snacks to ${dayRows(d).length} schools.`);
   x=xSet(x,"A7",n?`Deduct transportation for ${n} snacks not delivered: ${n} × ${TRANS_PRICE} = $${money(cost)} + TVA 11% $${money(cost*TVA)} = $${money(cost*(1+TVA))}. ${R.map(([r,o])=>nm(r.id)+": "+o.n+" ("+o.why+")").join("; ")}. See Issues ${d.slice(8)}/${d.slice(5,7)}.`:"");
@@ -1584,7 +1591,7 @@ function repData(m,pi){
   R.secs.push({k:"wbout",title:"Outstanding documents by school",intro:out.length?"Every delivery that still has a document pending or missing.":"No outstanding documents ✓",
     cols:[["Date",12],["School",34],["Type",8],["Area Monitor",17],["Outstanding",29]],rows:out});
   /* Every delivery problem of the period: not delivered (skip), not received (cancel), part returned (ret), lost after delivery (lost, not deducted). */
-  days.forEach(d=>(S.days[d]?.rows||[]).filter(r=>S.schools[r.id]).forEach(r=>{const x=rec(d,r.id),nm=repNm(r.id),ty=S.schools[r.id].type==="snack"?"Snack":"Nearby",p=poR(d,r),o=retOf(d,p);
+  days.forEach(d=>(S.days[d]?.rows||[]).filter(r=>S.schools[r.id]).forEach(r=>{const x=rec(d,r.id),nm=repNm(r.id),ty=S.schools[r.id].type==="snack"?"Snack":"Nearby",p=poR(d,r),o=rcvPO(d,r)?null:retOf(d,p);
     if(x.skip)notRec.push([d,nm,ty,(r.am||0)+(r.pm||0),"Not delivered: removed from the PO",x.skipNote||""]);
     else if(isND(d,r.id)){const q=ndPart(d,r);notRec.push([d,nm,ty,q.pm,"Part not delivered: "+q.pm+" of "+(Math.round(+x.sent||0)||(r.am||0)+(r.pm||0))+", removed from the PO",x.retNote||""])}
     else if(x.cancel)notRec.push([d,nm,ty,o?o.tot:(p.am||0)+(p.pm||0),"Not received: all returned, kept in the PO, deducted in the GRN and SCN",x.cancelNote||""]);
