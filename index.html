@@ -935,7 +935,7 @@ function ktrCalc(wk,kit){const W=ktrW(wk),ds=ktrWkDays(wk),kd=S.drivers[kit]||{}
   const priced=lines.every(l=>l.p!=null),sub=lines.reduce((a,l)=>a+(l.t||0),0),tva=sub*TVA;
   return {wk,kit,ken:kd.en||kd.name||kit||"",ds,lines,trips:lines.reduce((a,l)=>a+l.q,0),priced,sub,tva,total:sub+tva}}
 const ktrSch=(W,r,d)=>{const x=(((W.s||{})[r.k]||{})[d]);return x?(r.schools||[]).filter(id=>x.includes(id)):(r.schools||[]).slice()};
-const ktrDesc=l=>`Transportation of hot meals from ${l.ken} to: ${l.sch.map(sNm).join(", ")} · Route ${l.k} (${l.sh})${l.note?" · "+l.note:""}`;
+const ktrDesc=l=>`Transportation of prepared meals (sandwiches) from ${l.ken} to: ${l.sch.map(sNm).join(", ")} · Route ${l.k} (${l.sh})${l.note?" · "+l.note:""}`;
 const ktrRem=l=>KDAYS[ktrWkDays(wkStart(l.d)).indexOf(l.d)]+" "+fdate(l.d);
 const ktrLabel=wk=>{const ds=ktrWkDays(wk);return fdate(ds[0])+" to "+fdate(ds[5])};
 function ktrSave(wk,fn){S.ktr=S.ktr||{};S.ktr.w=S.ktr.w||{};const W=S.ktr.w[wk]=Object.assign({t:{},rem:{}},S.ktr.w[wk]||{});fn(W);render();
@@ -999,7 +999,9 @@ async function ktrBuild(wk,kit){const c=ktrCalc(wk,kit),n=c.lines.length,e=Math.
   const fx=(x,ref,f,v)=>{x=xSet(x,ref,null);return x.replace(new RegExp('<c r="'+ref+'"([^>]*?)/>'),(m,at)=>`<c r="${ref}"${at.replace(/\s*t="[^"]*"/,"")}><f>${f}</f>${fv(v)}</c>`)};
   const fval=(x,ref,v)=>x.replace(new RegExp('(<c r="'+ref+'"[^>]*><f>[^<]*</f>)(</c>)'),(m,a,b)=>a+fv(c.priced?v:null)+b);
   x=xSet(x,"C2","");x=xSet(x,"C3","");x=xSet(x,"H2",xdate(isoOf(prevDay(wk))));x=xSet(x,"C5",ktrLabel(wk));x=xSet(x,"H5","Weekly PO · "+c.ken+" · "+c.trips+" trips");x=xSet(x,"C6","");x=xSet(x,"H6","");
-  c.lines.forEach((l,i)=>{const r=9+i;x=xSet(x,"A"+r,String(i+1));x=xSet(x,"B"+r,ktrDesc(l));x=xSet(x,"D"+r,l.q);x=xSet(x,"E"+r,"trip");x=xSet(x,"F"+r,"USD");x=xSet(x,"G"+r,l.p==null?"":l.p);x=fx(x,"H"+r,"G"+r+"*D"+r,l.t);x=xSet(x,"I"+r,ktrRem(l))});
+  c.lines.forEach((l,i)=>{const r=9+i;x=xSet(x,"A"+r,String(i+1));x=xSet(x,"B"+r,ktrDesc(l));x=xSet(x,"D"+r,l.q);x=xSet(x,"E"+r,"trip");x=xSet(x,"F"+r,"USD");x=xSet(x,"G"+r,l.p==null?"":l.p);x=fx(x,"H"+r,"G"+r+"*D"+r,l.t);x=xSet(x,"I"+r,ktrRem(l));
+    /* long school lists need a taller row, or the last line is cut off (about 33 letters a line, 15 pt each) */
+    const h=15*Math.ceil(ktrDesc(l).length/33)+5;x=x.replace(new RegExp('(<row r="'+r+'"[^>]*? ht=")([^"]*)'),(m,a,o)=>a+Math.max(+o,h))});
   x=xSet(x,"H"+(17+e),"");x=xSet(x,"H"+(18+e),"");
   x=fval(x,"H"+(10+e),c.sub);x=fval(x,"H"+(11+e),c.tva);x=fval(x,"H"+(14+e),c.total);zip.file("xl/worksheets/sheet3.xml",x);
   let wbx=await zip.file("xl/workbook.xml").async("string");
