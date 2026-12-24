@@ -1010,7 +1010,7 @@ const ktrSch=(W,r,d)=>{const x=(((W.s||{})[r.k]||{})[d]);return x?(r.schools||[]
 const ktrDesc=l=>`Transportation of prepared meals (sandwiches) from ${l.ken} to: ${l.sch.map(sNm).join(", ")} · Route ${l.k} (${l.sh})${l.note?" · "+l.note:""}`;
 const ktrRem=l=>KDAYS[ktrWkDays(wkStart(l.d)).indexOf(l.d)]+" "+fdate(l.d);
 /* His rule (24 Dec): in the weekly PO the same trip (same route, same schools) repeated in the week is ONE line with its count,
-   and no date in the remarks. The day-by-day detail (one line per trip with its date) goes in the weekly SCN. */
+   and no date in the remarks. The day-by-day detail goes in the SCNs: one SCN sheet per day (his choice, 24 Dec). */
 function ktrGroups(c){const G=new Map();c.lines.forEach(l=>{const key=l.k+"|"+l.sch.join(",");let g=G.get(key);
     if(!g){g=Object.assign({},l,{q:0,t:0,note:"",days:[]});G.set(key,g)}g.q+=1;g.t=g.p==null?null:g.p*g.q;g.days.push(l.d)});
   return [...G.values()].sort((a,b)=>a.k<b.k?-1:a.k>b.k?1:a.days[0]<b.days[0]?-1:1)}
@@ -1034,7 +1034,7 @@ function renderKTR(){const rs=ktrRoutes(),can=!S.pages?S.full:canEditTab("po");
   <div class="bar"><button class="btn" type="button" data-pomonth="${ktrWkDays(wk)[3].slice(0,7)}" data-kind="all">⬇ Whole month · ${esc(monName(ktrWkDays(wk)[3].slice(0,7)))} · ALL POs (Snack + Transportation + Kitchen, ZIP)</button></div>
   <section class="group"><div class="ghead"><h3>📄 One PO for the week · all kitchens · ${esc(ktrLabel(wk))}</h3><span class="meta">${c.trips} trips</span></div>
   <div class="bar"><button class="btn" type="button" data-ktrdl="${wk}|"${c.lines.length?"":" disabled"}>⬇ Excel · week ${esc(ktrLabel(wk))}</button></div></section>
-  ${!c.lines.length?`<div class="empty">No trips ticked this week.</div>`:ktrFormHTML(c)+`<details class="card"><summary><b>SCN · ${c.trips} trips, day by day</b> <small>(in the Excel, sheet Kitchen Transport SCN)</small></summary><div style="overflow-x:auto"><table class="sumt" style="width:100%;border-collapse:collapse"><thead><tr><th>#</th><th style="text-align:left">Day</th><th style="text-align:left">Trip</th></tr></thead><tbody>
+  ${!c.lines.length?`<div class="empty">No trips ticked this week.</div>`:ktrFormHTML(c)+`<details class="card"><summary><b>SCN · one per day · ${c.trips} trips</b> <small>(in the Excel, one sheet per day: Kitchen SCN Mon, Tue, …)</small></summary><div style="overflow-x:auto"><table class="sumt" style="width:100%;border-collapse:collapse"><thead><tr><th>#</th><th style="text-align:left">Day</th><th style="text-align:left">Trip</th></tr></thead><tbody>
   ${c.lines.map((l,i)=>`<tr><td>${i+1}</td><td style="text-align:left" dir="ltr">${esc(ktrRem(l))}</td><td style="text-align:left">${esc(ktrDesc(l))}</td></tr>`).join("")}</tbody></table></div></details>`}`}
 function ktrFormHTML(c){const m=x=>x==null?"":money(x),T=c.priced;
   return `<div class="pf-wrap"><table class="pf" dir="rtl"><tr><td colspan="9" class="pf-title"><img src="${$(".brand img")?$(".brand img").src:""}" alt="HAND" class="pf-logo">أمر شراء &nbsp;&nbsp;&nbsp; Purchase Order</td></tr>
@@ -1080,14 +1080,15 @@ function xGrowAfter(x,src,extra){if(extra<=0)return x;const sh=n=>+n>src?+n+extr
   x=x.replace(/<mergeCells count="(\d+)">/,(m,n)=>`<mergeCells count="${+n+extra*mS.length}">${mc}`);
   x=x.replace(/sqref="([^"]+)"/g,(m,r)=>`sqref="${shRef(r)}"`).replace(/<formula1>([^<]+)<\/formula1>/g,(m,f)=>`<formula1>${shRef(f)}</formula1>`);
   return x.replace(/<dimension ref="A1:([A-Z]+)(\d+)"\/>/,(m,c,n)=>`<dimension ref="A1:${c}${+n+extra}"/>`)}
-/* Weekly SCN of the kitchen transport: one line per trip, with its day in "Actual completion date". */
-function ktrScnFill(x,c){const L=c.lines,e=Math.max(0,L.length-1);x=xGrowAfter(x,5,e).replace(/(<f>[^<]*<\/f>)<v>[^<]*<\/v>/g,"$1");
-  const ds=L.map(l=>l.d).sort();x=xSet(x,"D2","");x=xSet(x,"D3","");x=xSet(x,"H3","");x=xSet(x,"H2",ds.length?xdate(ds[ds.length-1]):"");
+/* SCN of the kitchen transport, ONE PER DAY (his choice, 24 Dec): the day's trips, one line each, with the day in "Actual completion date". */
+const ktrDayName=d=>KDAYS[ktrWkDays(wkStart(d)).indexOf(d)]+" "+fdate(d);
+function ktrScnFill(x,c,L,d){const e=Math.max(0,L.length-1);x=xGrowAfter(x,5,e).replace(/(<f>[^<]*<\/f>)<v>[^<]*<\/v>/g,"$1");
+  x=xSet(x,"D2","");x=xSet(x,"D3","");x=xSet(x,"H3","");x=xSet(x,"H2",d?xdate(d):"");
   L.forEach((l,i)=>{const r=5+i,t=ktrDesc(l);x=xSet(x,"A"+r,i+1);x=xSet(x,"B"+r,t);x=xSet(x,"F"+r,ktrRem(l));x=xSet(x,"H"+r,"Accepted / مقبول");x=xSet(x,"I"+r,"");
     const h=15*Math.ceil(t.length/45)+10;x=x.replace(new RegExp('(<row r="'+r+'"[^>]*? ht=")([^"]*)'),(m,a)=>a+h)});
-  x=xSet(x,"A"+(7+e),`Weekly SCN · ${ktrLabel(c.wk)} · ${c.ken} · ${c.trips} trips, one line per trip with its day.`);x=xSet(x,"H"+(11+e),"");
+  x=xSet(x,"A"+(7+e),d?`SCN · ${ktrDayName(d)} · ${c.ken} · ${L.length} trip${L.length===1?"":"s"} that day.`:"");x=xSet(x,"H"+(11+e),"");
   return xSet(x,"G"+(8+e),"Yes / نعم")}
-async function ktrBuild(wk,kit){const c=ktrCalc(wk,kit),G=ktrGroups(c),n=G.length,e=Math.max(0,n-1),se=Math.max(0,c.lines.length-1);
+async function ktrBuild(wk,kit){const c=ktrCalc(wk,kit),G=ktrGroups(c),n=G.length,e=Math.max(0,n-1);
   const bin=Uint8Array.from(atob(PO_TPL),ch=>ch.charCodeAt(0));const zip=await JSZip.loadAsync(bin);
   let x=await zip.file("xl/worksheets/sheet3.xml").async("string");x=ktrGrow(x,e);
   x=x.replace(/(<f>[^<]*<\/f>)<v>[^<]*<\/v>/g,"$1");
@@ -1101,14 +1102,22 @@ async function ktrBuild(wk,kit){const c=ktrCalc(wk,kit),G=ktrGroups(c),n=G.lengt
     const h=15*Math.ceil(ktrDesc(l).length/33)+5;x=x.replace(new RegExp('(<row r="'+r+'"[^>]*? ht=")([^"]*)'),(m,a,o)=>a+Math.max(+o,h))});
   x=xSet(x,"H"+(17+e),"");x=xSet(x,"H"+(18+e),"");
   x=fval(x,"H"+(10+e),c.sub);x=fval(x,"H"+(11+e),c.tva);x=fval(x,"H"+(14+e),c.total);zip.file("xl/worksheets/sheet3.xml",x);
-  zip.file("xl/worksheets/sheet4.xml",ktrScnFill(await zip.file("xl/worksheets/sheet4.xml").async("string"),c));
-  let wbx=await zip.file("xl/workbook.xml").async("string");const KN={"Transportation PO":"Kitchen Transport PO","Transportation SCN":"Kitchen Transport SCN"};
-  wbx=wbx.replace(/('Transportation PO'!\$A\$1:\$I\$)(\d+)/,(m,a,r)=>a+(+r+e)).replace(/('Transportation SCN'!\$A\$1:\$I\$)(\d+)/,(m,a,r)=>a+(+r+se));
-  wbx=wbx.replace(/<sheet name="([^"]+)"([^>]*?)\/>/g,(a,nm,r)=>`<sheet name="${KN[nm]||nm}"${r.replace(/\s*state="[^"]*"/,"")}${KN[nm]?"":' state="hidden"'}/>`)
-    .replace(/'Transportation PO'!/g,"'Kitchen Transport PO'!").replace(/'Transportation SCN'!/g,"'Kitchen Transport SCN'!")
+  /* One SCN sheet per day with trips (his choice, 24 Dec): "Kitchen SCN Mon 14-Dec", "Kitchen SCN Tue 15-Dec", ... */
+  const s4=await zip.file("xl/worksheets/sheet4.xml").async("string"),D=[...new Set(c.lines.map(l=>l.d))].sort(),shows=["Kitchen Transport PO"],pa=[];
+  const sn=d=>"Kitchen SCN "+KDAYS[ktrWkDays(wk).indexOf(d)]+" "+shN(d);let n0="Kitchen Transport SCN",e0=0;
+  let wb0=await zip.file("xl/workbook.xml").async("string");const m0=wb0.match(/'Transportation SCN'!\$A\$1:\$I\$(\d+)/),base=m0?+m0[1]:14;
+  if(!D.length){zip.file("xl/worksheets/sheet4.xml",ktrScnFill(s4,c,[],""));shows.push(n0)}
+  for(let k=0;k<D.length;k++){const d=D[k],L=c.lines.filter(l=>l.d===d),nm=sn(d),xs=ktrScnFill(s4,c,L,d),se=Math.max(0,L.length-1);
+    if(k)pa.push([await xAddSheet(zip,4,nm,xs),nm,"$A$1:$I$"+(base+se)]);else{zip.file("xl/worksheets/sheet4.xml",xs);n0=nm;e0=se}shows.push(nm)}
+  let wbx=await zip.file("xl/workbook.xml").async("string");
+  wbx=wbx.replace(/('Transportation PO'!\$A\$1:\$I\$)(\d+)/,(m,a,r)=>a+(+r+e)).replace(/('Transportation SCN'!\$A\$1:\$I\$)(\d+)/,(m,a,r)=>a+(+r+e0));
+  wbx=wbx.replace('<sheet name="Transportation PO"','<sheet name="Kitchen Transport PO"').replace('<sheet name="Transportation SCN"',`<sheet name="${xEsc(n0)}"`)
+    .replace(/'Transportation PO'!/g,"'Kitchen Transport PO'!").replace(/'Transportation SCN'!/g,`'${n0}'!`);
+  if(pa.length)wbx=wbx.replace("</definedNames>",pa.map(([i,nm,a])=>`<definedName name="_xlnm.Print_Area" localSheetId="${i}">'${nm}'!${a}</definedName>`).join("")+"</definedNames>");
+  wbx=wbx.replace(/<sheet name="([^"]+)"([^>]*?)\/>/g,(a,nm,r)=>`<sheet name="${nm}"${r.replace(/\s*state="[^"]*"/,"")}${shows.includes(nm)?"":' state="hidden"'}/>`)
     .replace(/activeTab="\d+"/,'activeTab="2"').replace(/<calcPr([^>]*?)\/>/,(a,r)=>'<calcPr'+r.replace(/\s*fullCalcOnLoad="[^"]*"/,"")+' fullCalcOnLoad="1"/>');
   zip.file("xl/workbook.xml",wbx);
-  for(let i=1;i<=4;i++){const p="xl/worksheets/sheet"+i+".xml";let s=await zip.file(p).async("string");s=s.replace(/(<sheetView[^>]*?)\s*tabSelected="1"/,"$1");if(i===3)s=s.replace(/<sheetView /,'<sheetView tabSelected="1" ');zip.file(p,s)}
+  for(const p of Object.keys(zip.files).filter(f=>/^xl\/worksheets\/sheet\d+\.xml$/.test(f))){let s=await zip.file(p).async("string");s=s.replace(/(<sheetView[^>]*?)\s*tabSelected="1"/,"$1");if(p==="xl/worksheets/sheet3.xml")s=s.replace(/<sheetView /,'<sheetView tabSelected="1" ');zip.file(p,s)}
   return await zip.generateAsync({type:"uint8array",compression:"DEFLATE"})}
 const ktrFile=(wk,c)=>!c.kit?"Kitchen_Transportation_PO_week_"+wk+".xlsx":"Kitchen_Transportation_PO_"+(c.ken||"").replace(/\s*kitchen\s*$/i,"").replace(/[^A-Za-z0-9]+/g,"_")+"_week_"+wk+".xlsx";
 async function ktrDownload(wk,kit){if(!S.downloads){toast("Download is not available here");return}
