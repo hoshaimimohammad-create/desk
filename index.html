@@ -949,7 +949,7 @@ function renderPOAny(kind){const tr=kind==="tr";
   <div class="bar" style="flex-wrap:wrap;align-items:center"><label>From <select data-porf>${opt(md.includes(o.from)?o.from:md.find(d=>d>=o.from)||md[0])}</select></label><label>To <select data-port>${opt(md.includes(o.to)?o.to:md.filter(d=>d<=o.to).pop()||md[md.length-1])}</select></label>
   <button class="btn" type="button" data-porgo>Show</button>${S.poR?`<button class="btn ghost" type="button" data-porx>✕ Clear From – To</button>`:""}</div></section>`;
   const orders=[...new Map(inWk.filter(d=>d>=PO_ORDER_FROM).map(d=>{const x=poOrderOf(d);return [x.from+"|"+x.to,x]})).values()].map(x=>poCalcR(x.from,x.to)).filter(x=>x.days.length);
-  const wkSec=`<div class="bar" style="flex-wrap:wrap"><button class="btn" type="button" data-pomonth="${mon}" data-kind="all">⬇ Whole month · ${esc(monName(mon))} · ALL POs (Snack + Transportation + Kitchen, ZIP)</button><button class="btn ghost" type="button" data-pomonth="${mon}" data-kind="${kind}">⬇ ${tr?"Transportation":"Snack"} POs only (ZIP)</button></div>
+  const wkSec=`<div class="bar"><button class="btn" type="button" data-pomonth="${mon}" data-kind="${kind}">⬇ Whole month · ${esc(monName(mon))} (${tr?"Snack transport":"Snack"} POs, ZIP)</button></div>
   <section class="group"><div class="ghead"><h3>📁 ${esc(monName(mon))} › Week ${wn}</h3><span class="meta">${inWk.length} أيام · ${orders.length?"ملف لكل توداية":"ملف لكل نهار"}</span></div>
   ${inWk.filter(d=>d<PO_ORDER_FROM).map(d=>{const x=poCalc(d);return `<div class="row po-day${!R&&d===S.day?" sel":""}"><div class="nm"><b>${esc(dayName(d))}</b><small dir="ltr" style="text-align:right">${x.parcels} parcels · $${money(tr?x.trTotal:x.total)}${!tr&&x.miss.length?` · <span class="warn-t">kg missing</span>`:""}</small></div><div class="pills"><button class="chip" data-day="${d}">شوف</button><button class="chip" data-podl="${d}" data-kind="${kind}">⬇ Excel</button></div></div>`}).join("")}
   ${orders.map(x=>`<div class="row po-day${R&&!S.poR&&x.d===c.d&&x.to===c.to?" sel":""}"><div class="nm"><b>📦 <span dir="ltr">${esc(lbR(x))}</span></b><small dir="ltr" style="text-align:right">${x.days.length} days · ${x.parcels.toLocaleString("en-US")} snacks · $${money(tr?x.trTotal:x.total)}${!tr&&x.miss.length?` · <span class="warn-t">kg missing</span>`:""}</small></div><div class="pills"><button class="chip" data-day="${x.d}">شوف</button><button class="chip" data-pordl="${kind}|${x.d}|${x.to}">⬇ Excel</button></div></div>`).join("")}</section>`;
@@ -1010,7 +1010,7 @@ const ktrSch=(W,r,d)=>{const x=(((W.s||{})[r.k]||{})[d]);return x?(r.schools||[]
 const ktrDesc=l=>`Transportation of prepared meals (sandwiches) from ${l.ken} to: ${l.sch.map(sNm).join(", ")} · Route ${l.k} (${l.sh})${l.note?" · "+l.note:""}`;
 const ktrRem=l=>KDAYS[ktrWkDays(wkStart(l.d)).indexOf(l.d)]+" "+fdate(l.d);
 /* His rule (24 Dec): in the weekly PO the same trip (same route, same schools) repeated in the week is ONE line with its count,
-   and no date in the remarks. The day-by-day detail goes in the SCNs: one SCN sheet per day (his choice, 24 Dec). */
+   and its dates in the remarks (no dates 24 Dec noon, then dates back 24 Dec 2:20pm). The SCNs: one sheet per day (his choice, 24 Dec). */
 function ktrGroups(c){const G=new Map();c.lines.forEach(l=>{const key=l.k+"|"+l.sch.join(",");let g=G.get(key);
     if(!g){g=Object.assign({},l,{q:0,t:0,note:"",days:[]});G.set(key,g)}g.q+=1;g.t=g.p==null?null:g.p*g.q;g.days.push(l.d)});
   return [...G.values()].sort((a,b)=>a.k<b.k?-1:a.k>b.k?1:a.days[0]<b.days[0]?-1:1)}
@@ -1031,11 +1031,18 @@ function renderKTR(){const rs=ktrRoutes(),can=!S.pages?S.full:canEditTab("po");
   <tr><td colspan="2"><b>Total</b></td>${ds.map(d=>`<td><b>${rs.filter(r=>((W.t||{})[r.k]||[]).includes(d)).length||"-"}</b></td>`).join("")}<td><b>${c.trips}</b></td><td></td></tr></tbody></table></div>
   ${(()=>{if(!S.ktrEd)return "";const [ek,ed]=S.ktrEd.split("|"),r=rs.find(x=>x.k===ek);if(!r||!((W.t||{})[ek]||[]).includes(ed))return "";const on=ktrSch(W,r,ed);
     return `<div class="card" style="margin-top:10px"><b>🏫 ${esc(ek)} (${esc(r.sh)}) · ${esc(dayName(ed))}: schools that got meals this day</b><div class="bar" style="flex-wrap:wrap">${(r.schools||[]).map(id=>`<label class="chip"><input type="checkbox" data-ktrsch="${esc(ek)}|${ed}|${esc(id)}"${on.includes(id)?" checked":""}${dis}> ${esc(sNm(id))}</label>`).join("")}<button class="chip" type="button" data-ktred="">Close</button></div></div>`})()}</section>
-  <div class="bar"><button class="btn" type="button" data-pomonth="${ktrWkDays(wk)[3].slice(0,7)}" data-kind="all">⬇ Whole month · ${esc(monName(ktrWkDays(wk)[3].slice(0,7)))} · ALL POs (Snack + Transportation + Kitchen, ZIP)</button></div>
+  <div class="bar"><button class="btn" type="button" data-pomonth="${ktrWkDays(wk)[3].slice(0,7)}" data-kind="kit">⬇ Whole month · ${esc(monName(ktrWkDays(wk)[3].slice(0,7)))} (Kitchen transport POs, ZIP)</button></div>
   <section class="group"><div class="ghead"><h3>📄 One PO for the week · all kitchens · ${esc(ktrLabel(wk))}</h3><span class="meta">${c.trips} trips</span></div>
   <div class="bar"><button class="btn" type="button" data-ktrdl="${wk}|"${c.lines.length?"":" disabled"}>⬇ Excel · week ${esc(ktrLabel(wk))}</button></div></section>
   ${!c.lines.length?`<div class="empty">No trips ticked this week.</div>`:ktrFormHTML(c)+`<details class="card"><summary><b>SCN · one per day · ${c.trips} trips</b> <small>(in the Excel, one sheet per day: Kitchen SCN Mon, Tue, …)</small></summary><div style="overflow-x:auto"><table class="sumt" style="width:100%;border-collapse:collapse"><thead><tr><th>#</th><th style="text-align:left">Day</th><th style="text-align:left">Trip</th></tr></thead><tbody>
   ${c.lines.map((l,i)=>`<tr><td>${i+1}</td><td style="text-align:left" dir="ltr">${esc(ktrRem(l))}</td><td style="text-align:left">${esc(ktrDesc(l))}</td></tr>`).join("")}</tbody></table></div></details>`}`}
+/* His word (24 Dec, 2:20pm): the dates come back in the PO remarks. A grouped line lists every day it ran, one per line. */
+const ktrDates=g=>(g.days||[g.d]).slice().sort().map(d=>KDAYS[ktrWkDays(wkStart(d)).indexOf(d)]+" "+shN(d));
+/* A copy of cell style s0 that wraps text (for the remarks with one date per line). Returns the new style index. */
+async function xWrapStyle(zip,s0){const p="xl/styles.xml";let st=await zip.file(p).async("string");const m=st.match(/<cellXfs count="\d+">([\s\S]*?)<\/cellXfs>/);if(!m)return s0;
+  const xs=m[1].match(/<xf [^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g)||[],src=xs[s0];if(!src)return s0;
+  const nx=/<alignment/.test(src)?src.replace(/<alignment([^>]*?)\/>/,(a,r)=>"<alignment"+r.replace(/\s*wrapText="[^"]*"/,"")+' wrapText="1"/>'):src.replace(/\s*\/>$/,' applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>');
+  zip.file(p,st.replace(m[0],`<cellXfs count="${xs.length+1}">${m[1]}${nx}</cellXfs>`));return xs.length}
 function ktrFormHTML(c){const m=x=>x==null?"":money(x),T=c.priced;
   return `<div class="pf-wrap"><table class="pf" dir="rtl"><tr><td colspan="9" class="pf-title"><img src="${$(".brand img")?$(".brand img").src:""}" alt="HAND" class="pf-logo">أمر شراء &nbsp;&nbsp;&nbsp; Purchase Order</td></tr>
   <tr><th colspan="2">PO No. رقم أمر الشراء</th><td colspan="3"></td><th colspan="2">Purchafe Order Date تاريخ أمر شراء</th><td colspan="2" dir="ltr">${fdate(isoOf(prevDay(c.wk)))}</td></tr>
@@ -1045,7 +1052,7 @@ function ktrFormHTML(c){const m=x=>x==null?"":money(x),T=c.priced;
   <tr><th colspan="2">Supplier Commercial Name<br>الاسم التجاري للمورد</th><td colspan="3"></td><th colspan="2">Contact Person اسم شخص الاتصال</th><td colspan="2"></td></tr>
   <tr class="pf-gap"><td colspan="9"></td></tr>
   <tr class="pf-h"><th>Item No.<br>رقم المادة</th><th colspan="2">Description of Goods / Services<br>وصف المواد / الخدمات المطلوبة</th><th>QTY required<br>الكمية المطلوبة</th><th>Unit / Form الوحدة</th><th>Currency<br>العملة</th><th>Unit Price<br>سعر الوحدة</th><th>Total Price<br>السعر الكامل</th><th>Remarks<br>ملاحظات</th></tr>
-  ${ktrGroups(c).map((l,i)=>`<tr><td>${i+1}</td><td colspan="2" class="pf-desc">${esc(ktrDesc(l))}</td><td dir="ltr">${l.q}</td><td>trip</td><td>USD</td><td dir="ltr">${m(l.p)}</td><td dir="ltr">${m(l.t)}</td><td></td></tr>`).join("")}
+  ${ktrGroups(c).map((l,i)=>`<tr><td>${i+1}</td><td colspan="2" class="pf-desc">${esc(ktrDesc(l))}</td><td dir="ltr">${l.q}</td><td>trip</td><td>USD</td><td dir="ltr">${m(l.p)}</td><td dir="ltr">${m(l.t)}</td><td dir="ltr" class="pf-small">${ktrDates(l).map(esc).join("<br>")}</td></tr>`).join("")}
   ${sumRow("Subtotal المجموع",T?m(c.sub):"")}${sumRow("Sales tax / TVA ضريبة المبيعات",T?m(c.tva):"")}${sumRow("Delivery charge قيمة الشحن","")}${sumRow("Discount حسم على الفاتورة","")}${sumRow("Total Price السعر الكامل",T?"<b>"+m(c.total)+"</b>":"")}
   <tr class="pf-gap"><td colspan="9"></td></tr>
   <tr class="pf-h"><th colspan="5">منظمة هاند<br>HAND Organization</th><th colspan="4">المورد<br>Supplier</th></tr>
@@ -1096,10 +1103,12 @@ async function ktrBuild(wk,kit){const c=ktrCalc(wk,kit),G=ktrGroups(c),n=G.lengt
   const fv=v=>v==null?"":`<v>${+v.toFixed(10)}</v>`;
   const fx=(x,ref,f,v)=>{x=xSet(x,ref,null);return x.replace(new RegExp('<c r="'+ref+'"([^>]*?)/>'),(m,at)=>`<c r="${ref}"${at.replace(/\s*t="[^"]*"/,"")}><f>${f}</f>${fv(v)}</c>`)};
   const fval=(x,ref,v)=>x.replace(new RegExp('(<c r="'+ref+'"[^>]*><f>[^<]*</f>)(</c>)'),(m,a,b)=>a+fv(c.priced?v:null)+b);
+  const sI=(x.match(/<c r="I9"[^>]*? s="(\d+)"/)||[])[1],ws=sI==null?null:await xWrapStyle(zip,+sI);
   x=xSet(x,"C2","");x=xSet(x,"C3","");x=xSet(x,"H2",xdate(isoOf(prevDay(wk))));x=xSet(x,"C5",ktrLabel(wk));x=xSet(x,"H5","Weekly PO · "+c.ken+" · "+c.trips+" trips");x=xSet(x,"C6","");x=xSet(x,"H6","");
-  G.forEach((l,i)=>{const r=9+i;x=xSet(x,"A"+r,String(i+1));x=xSet(x,"B"+r,ktrDesc(l));x=xSet(x,"D"+r,l.q);x=xSet(x,"E"+r,"trip");x=xSet(x,"F"+r,"USD");x=xSet(x,"G"+r,l.p==null?"":l.p);x=fx(x,"H"+r,"G"+r+"*D"+r,l.t);x=xSet(x,"I"+r,"");
-    /* long school lists need a taller row, or the last line is cut off (about 33 letters a line, 15 pt each) */
-    const h=15*Math.ceil(ktrDesc(l).length/33)+5;x=x.replace(new RegExp('(<row r="'+r+'"[^>]*? ht=")([^"]*)'),(m,a,o)=>a+Math.max(+o,h))});
+  G.forEach((l,i)=>{const r=9+i;x=xSet(x,"A"+r,String(i+1));x=xSet(x,"B"+r,ktrDesc(l));x=xSet(x,"D"+r,l.q);x=xSet(x,"E"+r,"trip");x=xSet(x,"F"+r,"USD");x=xSet(x,"G"+r,l.p==null?"":l.p);x=fx(x,"H"+r,"G"+r+"*D"+r,l.t);
+    const dl=ktrDates(l);x=xSet(x,"I"+r,dl.join("\n"));if(ws!=null)x=x.replace(new RegExp('(<c r="I'+r+'"[^>]*? s=")\\d+'),"$1"+ws);
+    /* long school lists need a taller row, or the last line is cut off (about 33 letters a line, 15 pt each); one date a line in the remarks */
+    const h=Math.max(15*Math.ceil(ktrDesc(l).length/33)+5,15*dl.length+5);x=x.replace(new RegExp('(<row r="'+r+'"[^>]*? ht=")([^"]*)'),(m,a,o)=>a+Math.max(+o,h))});
   x=xSet(x,"H"+(17+e),"");x=xSet(x,"H"+(18+e),"");
   x=fval(x,"H"+(10+e),c.sub);x=fval(x,"H"+(11+e),c.tva);x=fval(x,"H"+(14+e),c.total);zip.file("xl/worksheets/sheet3.xml",x);
   /* One SCN sheet per day with trips (his choice, 24 Dec): "Kitchen SCN Mon 14-Dec", "Kitchen SCN Tue 15-Dec", ... */
@@ -1302,18 +1311,18 @@ async function poMonthAdd(out,mon,kind,dir){const t=todayISO(),days=sortedDays()
   return {nf,last:days[days.length-1]||""}}
 /* The kitchen weeks of a month: weeks whose Thursday is in the month, with trips. */
 const ktrMonthWeeks=mon=>[...new Set(Object.keys((S.ktr||{}).w||{}))].filter(wk=>wk>=KTR_FROM&&ktrWkDays(wk)[3].slice(0,7)===mon&&ktrCalc(wk).lines.length).sort();
-/* His ask (24 Dec): ONE button for the whole month: Snack POs + Transportation POs + Kitchen transport POs in one ZIP. */
+/* Month ZIP. Each PO page downloads only its own POs (his word, 24 Dec 2:20pm): kind po / tr / kit. PO Month keeps ONE button for ALL POs (kind all). */
 async function poMonthDownload(mon,kind){
   if(!S.downloads){toast("Download is not available here");return}
   try{await loadJs("https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js",()=>window.JSZip)}catch(e){toast("ما قدر يحمّل المكتبة");return}
-  const all=kind==="all",kw=all?ktrMonthWeeks(mon):[];
+  const all=kind==="all",kit=kind==="kit",kw=all||kit?ktrMonthWeeks(mon):[];
   toast("Preparing the files…");
   try{const out=new JSZip();let nf=0,last="";
-    for(const k of all?["po","tr"]:[kind]){const r=await poMonthAdd(out,mon,k,all?(k==="tr"?"Transportation PO/":"Snack PO/"):"");nf+=r.nf;if(r.last>last)last=r.last}
-    for(const wk of kw){out.file("Kitchen Transport PO/"+ktrFile(wk,ktrCalc(wk)),await ktrBuild(wk));nf++}
+    for(const k of all?["po","tr"]:kit?[]:[kind]){const r=await poMonthAdd(out,mon,k,all?(k==="tr"?"Transportation PO/":"Snack PO/"):"");nf+=r.nf;if(r.last>last)last=r.last}
+    for(const wk of kw){out.file((all?"Kitchen Transport PO/":"")+ktrFile(wk,ktrCalc(wk)),await ktrBuild(wk));nf++}
     if(!nf){toast("No delivery days in this month yet");return}
     const buf=await out.generateAsync({type:"uint8array",compression:"DEFLATE"});
-    await S.downloads.save({filename:(all?"All_POs_":kind==="tr"?"Transportation_PO_":"Snack_PO_")+monName(mon).replace(/\s+/g,"_")+(last?"_until_"+last:"")+".zip",data:buf});toast(nf+" files downloaded")}
+    await S.downloads.save({filename:(all?"All_POs_":kit?"Kitchen_Transport_POs_":kind==="tr"?"Transportation_PO_":"Snack_PO_")+monName(mon).replace(/\s+/g,"_")+(last?"_until_"+last:"")+".zip",data:buf});toast(nf+" files downloaded")}
   catch(e){if(e.code!=="declined")toast("Not downloaded: "+(e.message||e.code))}
 }
 /* Snack Po sheet: the 20 item rows are rows 9-28 (line i = row 9+i). Lines that were not ordered are DELETED (not hidden):
