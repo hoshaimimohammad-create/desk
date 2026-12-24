@@ -852,28 +852,54 @@ function poCalc(d){
   const tr=parcels*TRANS_PRICE,trTva=tr*TVA;
   const extra=Object.keys(tot).filter(k=>!PO_LINES.some(l=>l[0]===k));
   return {d,parcels,lines,sub,tva,disc,total,tr,trTva,trTotal:tr+trTva,miss,extra,tot}}
-/* His rule (24 Dec): one PO per ORDER. When an order covers several days (Mon for Mon-Tue, Wed for Wed-Sat, or any from-to),
-   ONE Snack PO and ONE Transportation PO cover all those days and ALL schools (the daily schools too). Delivery date = from - to.
-   The Transportation PO has one line per day; the daily schools are named on each day's line with their snacks. */
+/* His rule (24 Dec): from 14 Dec, one PO per ORDER (delivery). When an order covers several days (Mon for Mon-Tue, Wed for Wed-Sat,
+   or any from-to), ONE Snack PO and ONE Transportation PO cover all those days and ALL schools (the daily schools too).
+   Delivery date = from - to. Before 14 Dec everything stays daily. */
+const PO_ORDER_FROM="2026-12-14";
 const PO_DAILY_DEF=["S002","S011","S012","S032","S051"];
 const poDaily=()=>(S.po&&Array.isArray(S.po.daily)?S.po.daily:PO_DAILY_DEF);
+/* The real orders of December (SMeTS delivery dates). settings po.orders [[from,to],...] overrides this list. */
+const PO_ORDERS_DEF=[["2026-12-14","2026-12-15"],["2026-12-16","2026-12-19"],["2026-12-21","2026-12-23"]];
+const poOrders=()=>(S.po&&Array.isArray(S.po.orders)?S.po.orders:PO_ORDERS_DEF);
 const wdEn=d=>new Date(d+"T12:00:00").toLocaleDateString("en-GB",{weekday:"short"});
 function poRangeDays(from,to){return sortedDays().filter(d=>d>=from&&d<=to&&dayRows(d).length)}
 function poCalcR(from,to){const days=poRangeDays(from,to),C=days.map(poCalc);
   const lines=PO_LINES.map(([code,name,u,price],i)=>{const q=r2(C.reduce((a,c)=>a+(c.lines[i].q||0),0)),srcs=[...new Set(C.map(c=>c.lines[i].src).filter(Boolean))];
     return {code,name,u,price,q,t:q*price,src:srcs.includes("r")?"r":srcs[0]||"",note:C.filter(c=>c.lines[i].note).map(c=>fdate(c.d)+": "+c.lines[i].note).join(" | ")}});
   const parcels=C.reduce((a,c)=>a+c.parcels,0),sub=lines.reduce((a,l)=>a+l.t,0),tva=lines.slice(9).reduce((a,l)=>a+l.t,0)*TVA,disc=(sub+tva)*DISC,total=sub+tva-disc,tr=parcels*TRANS_PRICE,trTva=tr*TVA;
-  const dl=poDaily(),dayLines=C.map(c=>({d:c.d,n:c.parcels,dly:poRows(c.d).filter(r=>dl.includes(r.id)).map(r=>({id:r.id,n:(r.am||0)+(r.pm||0)})).filter(x=>x.n)}));
-  return {d:from,to,days,parcels,lines,sub,tva,disc,total,tr,trTva,trTotal:tr+trTva,miss:[...new Set(C.flatMap(c=>c.miss))],extra:[...new Set(C.flatMap(c=>c.extra))],dayLines,range:true}}
+  return {d:days[0]||from,to:days[days.length-1]||to,days,parcels,lines,sub,tva,disc,total,tr,trTva,trTotal:tr+trTva,miss:[...new Set(C.flatMap(c=>c.miss))],extra:[...new Set(C.flatMap(c=>c.extra))],range:true}}
+/* Quantities of part of a day (some schools only). Fruit and vegetable kg: the day's PO kg shared by pieces. */
+function poCalcPart(d,keep){const F=poCalc(d),kg=Object.assign({},PPK0,S.po.ppk||{}),tot={};let parcels=0,fv=0;
+  poRows(d).filter(r=>keep(d,r.id)).forEach(r=>{parcels+=(r.am||0)+(r.pm||0);Object.entries(r.it||{}).forEach(([k,v])=>tot[k]=(tot[k]||0)+v)});
+  const lines=F.lines.map(l=>{let q=0;const pcs=tot[l.code]||0;
+    if(l.u==="kg"){if(pcs){q=l.src==="w"&&F.tot[l.code]?r2(l.q*pcs/F.tot[l.code]):l.src==="r"&&kg[l.code]>0?r2(pcs/kg[l.code]):0;if(FV_SVC.includes(l.code))fv+=q}}
+    else if(l.u==="pc")q=pcs;else if(l.u==="parcel")q=parcels;else if(l.u==="fvpc")q=FV_SVC.reduce((a,k)=>a+(tot[k]||0),0);
+    return Object.assign({},l,{q})});
+  lines.forEach(l=>{if(l.u==="kgfv")l.q=r2(fv)});return {d,parcels,lines}}
+/* His rule (24 Dec): one PO per order, but one GRN (snacks) and one SCN (transport) per RECEIPT:
+   1) the delivery day: all its schools + the batched schools of the later days;
+   2) then each later day: the daily schools of that day on their own.
+   The receipts add up to the PO exactly (the first one = PO minus the daily days). */
+function poParts(R){const days=poRangeDays(R.from,R.to),dl=poDaily(),d0=days[0];if(!d0)return [];
+  const last=days[days.length-1],P=days.slice(1).filter(d=>poRows(d).some(r=>dl.includes(r.id))).map(d=>({d,days:[d],keep:(dd,id)=>dd===d&&dl.includes(id)}));
+  P.forEach(p=>{p.c=poCalcPart(p.d,p.keep);p.when=fdate(p.d);p.who="daily schools"});
+  const T=poCalcR(R.from,R.to),M={d:d0,days,main:true,keep:(dd,id)=>dd===d0||!dl.includes(id)};
+  M.c={d:d0,parcels:T.parcels-P.reduce((a,p)=>a+p.c.parcels,0),lines:T.lines.map((l,i)=>Object.assign({},l,{q:r2(l.q-P.reduce((a,p)=>a+(p.c.lines[i].q||0),0))}))};
+  M.when=fdate(d0)+(last!==d0?" (for "+fdate(d0)+" to "+fdate(last)+")":"");
+  M.who=last!==d0?"batched schools for all the days + daily schools of "+fdate(d0):"all schools";
+  return [M,...P]}
+/* Transportation PO of an order: one line per receipt (the delivery, then each daily day with its schools named). */
 function trLines(c){const nm=id=>S.schools[id]?.en||S.schools[id]?.name||id,f=n=>n.toLocaleString("en-US");
-  /* His choice (24 Dec): one line for the batched schools over the whole period, then one line per day for the daily schools. */
-  const bat=c.dayLines.reduce((a,x)=>a+x.n-x.dly.reduce((s,y)=>s+y.n,0),0),per=fdate(c.d)+(c.to!==c.d?" to "+fdate(c.to):"");
-  const out=bat?[{desc:`Transportation of snacks · batched schools · ${per} · ${f(bat)} snacks`,n:bat,t:bat*TRANS_PRICE,rem:per}]:[];
-  c.dayLines.forEach(x=>{const n=x.dly.reduce((s,y)=>s+y.n,0);if(n)out.push({desc:`Transportation of snacks · daily schools · ${wdEn(x.d)} ${fdate(x.d)}: `+x.dly.map(y=>nm(y.id)+" "+f(y.n)).join(", "),n,t:n*TRANS_PRICE,rem:wdEn(x.d)+" "+fdate(x.d)})});
-  return out}
-/* Default order for a day: from 14 Dec the Mon delivery covers Mon-Tue and the Wed delivery covers Wed-Sat. */
-function poOrderOf(d){const ws=wkStart(d),i=(new Date(d+"T12:00:00").getDay()+6)%7,add=n=>{const x=new Date(ws+"T12:00:00");x.setDate(x.getDate()+n);return isoOf(x)};
-  return i<=1?{from:add(0),to:add(1)}:{from:add(2),to:add(5)}}
+  return poParts({from:c.d,to:c.to}).map(p=>{const n=p.c.parcels,rem=wdEn(p.d)+" "+fdate(p.d);
+    if(p.main)return {desc:`Transportation of snacks · delivery ${wdEn(p.d)} ${p.when}`+(p.days.length>1?` · ${p.who}`:"")+` · ${f(n)} snacks`,n,t:n*TRANS_PRICE,rem};
+    const dly=poRows(p.d).filter(r=>p.keep(p.d,r.id)).map(r=>({id:r.id,n:(r.am||0)+(r.pm||0)})).filter(x=>x.n);
+    return {desc:`Transportation of snacks · daily schools · ${wdEn(p.d)} ${fdate(p.d)}: `+dly.map(y=>nm(y.id)+" "+f(y.n)).join(", "),n,t:n*TRANS_PRICE,rem}}).filter(l=>l.n)}
+/* The order a day belongs to: the listed orders first; otherwise Mon covers Mon-Tue and Wed covers Wed-Sat
+   (cut so it never overlaps a listed order). */
+function poOrderOf(d){const L=poOrders().map(([from,to])=>({from,to})),hit=L.find(o=>d>=o.from&&d<=o.to);if(hit)return hit;
+  const ws=wkStart(d),i=(new Date(d+"T12:00:00").getDay()+6)%7,add=n=>{const x=new Date(ws+"T12:00:00");x.setDate(x.getDate()+n);return isoOf(x)};
+  const o=i<=1?{from:add(0),to:add(1)}:{from:add(2),to:add(5)};
+  L.forEach(x=>{if(x.to>=o.from&&x.to<d)o.from=addDays(x.to,1);if(x.from<=o.to&&x.from>d)o.to=addDays(x.from,-1)});return o}
 const money=x=>x.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
 function prevDay(d){const x=new Date(d+"T12:00:00");x.setDate(x.getDate()-1);return x}
 const PO_FROM="2026-11-02";
@@ -915,24 +941,34 @@ function renderPOAny(kind){const tr=kind==="tr";
   const kg=Object.assign({},PPK0,S.po.ppk||{});
   const mon=S.day.slice(0,7),wk=wkStart(S.day),inWk=days.filter(d=>d.slice(0,7)===mon&&wkStart(d)===wk);
   const wn=[...new Set(days.filter(d=>d.slice(0,7)===mon).map(wkStart))].indexOf(wk)+1;
-  const R=S.poR,o=R||poOrderOf(S.day),md=days.filter(d=>d.slice(0,7)===mon),c=R?poCalcR(R.from,R.to):poCalc(S.day);
+  /* From 14 Dec (his rule) a day opens the PO of its ORDER (delivery). A From-To pick (S.poR) shows any range. Before 14 Dec: daily. */
+  const R=S.poR||(S.day>=PO_ORDER_FROM?poOrderOf(S.day):null),o=R||poOrderOf(S.day),md=days.filter(d=>d.slice(0,7)===mon),c=R?poCalcR(R.from,R.to):poCalc(S.day);
   const opt=(v)=>md.map(d=>`<option value="${d}"${d===v?" selected":""}>${esc(dayName(d))}</option>`).join("");
-  const rng=`<section class="card"><b>📦 PO per order (one PO for several days, all schools)</b>
+  const lbR=x=>fdate(x.d)+(x.to!==x.d?" to "+fdate(x.to):"");
+  const rng=`<section class="card"><b>📦 PO for any From – To (one PO for several days, all schools)</b>
   <div class="bar" style="flex-wrap:wrap;align-items:center"><label>From <select data-porf>${opt(md.includes(o.from)?o.from:md.find(d=>d>=o.from)||md[0])}</select></label><label>To <select data-port>${opt(md.includes(o.to)?o.to:md.filter(d=>d<=o.to).pop()||md[md.length-1])}</select></label>
-  <button class="btn" type="button" data-porgo>Show</button>${R?`<button class="btn" type="button" data-pordl="${kind}">⬇ Excel · ${esc(fdate(R.from))} to ${esc(fdate(R.to))}</button><button class="btn ghost" type="button" data-porx>Back to the daily PO</button>`:""}</div>
-  ${R?`<p class="status-line">${c.days.length} delivery days · ${c.parcels.toLocaleString("en-US")} snacks · $${money(tr?c.trTotal:c.total)}</p>`:""}</section>`;
-  if(R)return `${navHTML(days)}${rng}${!tr&&c.miss.length?`<p class="warn-t">⚠ ناقص حبات بالكيلو لـ: ${esc(c.miss.join(", "))}</p>`:""}${c.days.map(d=>(tr?"":poRetBox(d))+poSkipBox(d)).join("")}${poFormHTML(c,kind)}
-  ${tr?"":`<details class="card"><summary><small>كيف انحسبت الكميات</small></summary><small dir="ltr">${c.lines.filter(l=>l.note).map(l=>esc(l.name)+": "+esc(l.note)).join("<br>")||"—"}</small></details>`}`;
-  return `${tr?"":`<details class="card po-set"><summary><b>⚙️ كم حبة بالكيلو</b> <small>(الكيلو = عدد الحبات ÷ حبات بالكيلو)</small></summary>
-  <div class="kg-grid">${FV.map(k=>`<label>${INAME[k]}<input type="number" step="0.001" min="0" inputmode="decimal" data-kg="${k}" value="${esc(kg[k]??"")}" placeholder="pcs/kg"></label>`).join("")}</div></details>`}
-  ${navHTML(days)}${rng}
-  <div class="bar"><button class="btn" type="button" data-pomonth="${mon}" data-kind="${kind}">⬇ Whole month · ${esc(monName(mon))} (${tr?"Transportation":"Snack"} PO, ZIP)</button></div>
-  <section class="group"><div class="ghead"><h3>📁 ${esc(monName(mon))} › Week ${wn}</h3><span class="meta">${inWk.length} أيام · ملف لكل نهار</span></div>
-  ${inWk.map(d=>{const x=poCalc(d);return `<div class="row po-day${d===S.day?" sel":""}"><div class="nm"><b>${esc(dayName(d))}</b><small dir="ltr" style="text-align:right">${x.parcels} parcels · $${money(tr?x.trTotal:x.total)}${!tr&&x.miss.length?` · <span class="warn-t">kg missing</span>`:""}</small></div><div class="pills"><button class="chip" data-day="${d}">شوف</button><button class="chip" data-podl="${d}" data-kind="${kind}">⬇ Excel</button></div></div>`}).join("")}</section>
+  <button class="btn" type="button" data-porgo>Show</button>${S.poR?`<button class="btn ghost" type="button" data-porx>✕ Clear From – To</button>`:""}</div></section>`;
+  const orders=[...new Map(inWk.filter(d=>d>=PO_ORDER_FROM).map(d=>{const x=poOrderOf(d);return [x.from+"|"+x.to,x]})).values()].map(x=>poCalcR(x.from,x.to)).filter(x=>x.days.length);
+  const wkSec=`<div class="bar"><button class="btn" type="button" data-pomonth="${mon}" data-kind="${kind}">⬇ Whole month · ${esc(monName(mon))} (${tr?"Transportation":"Snack"} PO, ZIP)</button></div>
+  <section class="group"><div class="ghead"><h3>📁 ${esc(monName(mon))} › Week ${wn}</h3><span class="meta">${inWk.length} أيام · ${orders.length?"ملف لكل توداية":"ملف لكل نهار"}</span></div>
+  ${inWk.filter(d=>d<PO_ORDER_FROM).map(d=>{const x=poCalc(d);return `<div class="row po-day${!R&&d===S.day?" sel":""}"><div class="nm"><b>${esc(dayName(d))}</b><small dir="ltr" style="text-align:right">${x.parcels} parcels · $${money(tr?x.trTotal:x.total)}${!tr&&x.miss.length?` · <span class="warn-t">kg missing</span>`:""}</small></div><div class="pills"><button class="chip" data-day="${d}">شوف</button><button class="chip" data-podl="${d}" data-kind="${kind}">⬇ Excel</button></div></div>`}).join("")}
+  ${orders.map(x=>`<div class="row po-day${R&&!S.poR&&x.d===c.d&&x.to===c.to?" sel":""}"><div class="nm"><b>📦 <span dir="ltr">${esc(lbR(x))}</span></b><small dir="ltr" style="text-align:right">${x.days.length} days · ${x.parcels.toLocaleString("en-US")} snacks · $${money(tr?x.trTotal:x.total)}${!tr&&x.miss.length?` · <span class="warn-t">kg missing</span>`:""}</small></div><div class="pills"><button class="chip" data-day="${x.d}">شوف</button><button class="chip" data-pordl="${kind}|${x.d}|${x.to}">⬇ Excel</button></div></div>`).join("")}</section>`;
+  const how=`<details class="card"><summary><small>كيف انحسبت الكميات</small></summary><small dir="ltr">${c.lines.filter(l=>l.note).map(l=>esc(l.name)+": "+esc(l.note)).join("<br>")||"—"}</small></details>`;
+  const kgSet=tr?"":`<details class="card po-set"><summary><b>⚙️ كم حبة بالكيلو</b> <small>(الكيلو = عدد الحبات ÷ حبات بالكيلو)</small></summary>
+  <div class="kg-grid">${FV.map(k=>`<label>${INAME[k]}<input type="number" step="0.001" min="0" inputmode="decimal" data-kg="${k}" value="${esc(kg[k]??"")}" placeholder="pcs/kg"></label>`).join("")}</div></details>`;
+  if(R){if(!c.days.length)return `${kgSet}${navHTML(days)}${rng}${wkSec}<div class="empty">No delivery days in ${esc(fdate(R.from))} to ${esc(fdate(R.to))}.</div>`;
+    const parts=poParts(R),pcard=parts.length>1?`<section class="card"><b>${tr?"SCN":"GRN"} per receipt · one sheet each in the Excel</b><div style="overflow-x:auto"><table class="sumt" style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left">Received</th><th style="text-align:left">Schools</th><th>Snacks</th></tr></thead><tbody>
+    ${parts.map(p=>`<tr><td style="text-align:left" dir="ltr">${esc(p.when)}</td><td style="text-align:left">${esc(p.who)}</td><td>${p.c.parcels.toLocaleString("en-US")}</td></tr>`).join("")}<tr><td colspan="2" style="text-align:left"><b>Total = the PO</b></td><td><b>${c.parcels.toLocaleString("en-US")}</b></td></tr></tbody></table></div></section>`:"";
+    return `${kgSet}${navHTML(days)}${rng}${wkSec}
+    <section class="card"><b>📦 ${S.poR?"From – To":"Order"} · <span dir="ltr">${esc(lbR(c))}</span></b><p class="status-line" dir="ltr">${c.days.length} delivery days · ${c.parcels.toLocaleString("en-US")} snacks · $${money(tr?c.trTotal:c.total)}</p>
+    <div class="bar"><button class="btn" type="button" data-pordl="${kind}|${c.d}|${c.to}">⬇ Excel · <span dir="ltr">${esc(lbR(c))}</span></button></div></section>${pcard}
+    ${!tr&&c.miss.length?`<p class="warn-t">⚠ ناقص حبات بالكيلو لـ: ${esc(c.miss.join(", "))}</p>`:""}${!tr&&c.extra.length?`<p class="warn-t">⚠ أصناف مش موجودة بفورم الـPO: ${esc(c.extra.map(k=>INAME[k]||k).join(", "))}</p>`:""}
+    ${c.days.map(d=>(tr?"":poRetBox(d))+poSkipBox(d)).join("")}${poFormHTML(c,kind)}${tr?"":how}`}
+  return `${kgSet}${navHTML(days)}${rng}${wkSec}
   ${!tr&&c.miss.length?`<p class="warn-t">⚠ ناقص حبات بالكيلو لـ: ${esc(c.miss.join(", "))}</p>`:""}${!tr&&c.extra.length?`<p class="warn-t">⚠ أصناف مش موجودة بفورم الـPO: ${esc(c.extra.map(k=>INAME[k]||k).join(", "))}</p>`:""}
   ${tr?"":poRetBox(S.day)}${poSkipBox(S.day)}${tr||S.day<WT_MANUAL_FROM?"":wtDiffNote(S.day)}
   ${poFormHTML(c,kind)}
-  ${tr?"":`${c.lines.some(l=>l.src)?`<p class="status-line">Fruits and vegetables: ⚖ = weighed (Received kg − Returned kg, Weights page) · ≈ = range (pieces ÷ pieces per kg, used when Received kg is empty).</p>`:""}<details class="card"><summary><small>كيف انحسبت الكميات</small></summary><small dir="ltr">${c.lines.filter(l=>l.note).map(l=>esc(l.name)+": "+esc(l.note)).join("<br>")||"—"}</small></details>`}`}
+  ${tr?"":`${c.lines.some(l=>l.src)?`<p class="status-line">Fruits and vegetables: ⚖ = weighed (Received kg − Returned kg, Weights page) · ≈ = range (pieces ÷ pieces per kg, used when Received kg is empty).</p>`:""}${how}`}`}
 function renderPO(){return renderPOAny("po")}
 function poRetBox(d){const kg=Object.assign({},PPK0,S.po.ppk||{}),R=poRows(d).map(r=>[r,retDed(d,r)]).filter(x=>x[1]),sk=skipRows(d);
   if(!R.length&&!sk.length)return "";
@@ -969,7 +1005,7 @@ function ktrCalc(wk,kit){const W=ktrW(wk),ds=ktrWkDays(wk),kd=S.drivers[kit]||{}
   /* His rule (23 Dec): the quotation prices INCLUDE VAT. The PO shows the unit price without VAT (price / 1.11, full precision),
      then VAT 11% on the subtotal, so the total = quotation price x trips exactly. */
   const priced=lines.every(l=>l.p!=null),sub=lines.reduce((a,l)=>a+(l.t||0),0),tva=sub*TVA;
-  return {wk,kit,ken:kd.en||kd.name||kit||"",ds,lines,trips:lines.reduce((a,l)=>a+l.q,0),priced,sub,tva,total:sub+tva}}
+  return {wk,kit,ken:kit?kd.en||kd.name||kit:"All kitchens",ds,lines,trips:lines.reduce((a,l)=>a+l.q,0),priced,sub,tva,total:sub+tva}}
 const ktrSch=(W,r,d)=>{const x=(((W.s||{})[r.k]||{})[d]);return x?(r.schools||[]).filter(id=>x.includes(id)):(r.schools||[]).slice()};
 const ktrDesc=l=>`Transportation of prepared meals (sandwiches) from ${l.ken} to: ${l.sch.map(sNm).join(", ")} · Route ${l.k} (${l.sh})${l.note?" · "+l.note:""}`;
 const ktrRem=l=>KDAYS[ktrWkDays(wkStart(l.d)).indexOf(l.d)]+" "+fdate(l.d);
@@ -982,7 +1018,7 @@ function renderKTR(){const rs=ktrRoutes(),can=!S.pages?S.full:canEditTab("po");
   const prev=isoOf(new Date(new Date(wk+"T12:00:00").getTime()-7*864e5)),next=isoOf(new Date(new Date(wk+"T12:00:00").getTime()+7*864e5));
   const dis=can?"":" disabled";
   return `<div class="bar"><button class="chip" type="button" data-ktrwk="${prev}"${prev<KTR_FROM?" disabled":""}>‹ Previous week</button><b style="align-self:center">🍲 Week ${esc(ktrLabel(wk))}</b><button class="chip" type="button" data-ktrwk="${next}">Next week ›</button></div>
-  <section class="card"><h3 style="margin:0 0 4px">Trips this week (tick the days each route ran)</h3><p class="status-line" style="margin:0 0 8px">Paid per trip, not per meal. One PO per kitchen for the whole week, one line per trip. Press 🏫 under a ticked day to choose the schools served that day (only those go in the PO). Unit price is per trip (blank until the prices are set).</p>
+  <section class="card"><h3 style="margin:0 0 4px">Trips this week (tick the days each route ran)</h3><p class="status-line" style="margin:0 0 8px">Paid per trip, not per meal. One PO for the whole week with all the kitchens (his rule, 24 Dec), one line per trip. Press 🏫 under a ticked day to choose the schools served that day (only those go in the PO). Unit price is per trip (blank until the prices are set).</p>
   <div style="overflow-x:auto"><table class="sumt" style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left">Route</th><th style="text-align:left">Kitchen · schools</th>${ds.map((d,i)=>`<th>${KDAYS[i]}<br><small>${+d.slice(8)}/${+d.slice(5,7)}</small></th>`).join("")}<th>Trips</th><th>Price / trip $</th></tr></thead><tbody>
   ${rs.map(r=>{const on=(W.t||{})[r.k]||[];return `<tr><td><b>${esc(r.k)}</b><br><small>${esc(r.sh)}${r.leave?" · "+esc(r.leave):""}</small></td><td style="text-align:left"><small><b>${esc(r.ken)}</b><br>${esc((r.schools||[]).map(sNm).join(" · "))}</small></td>
     ${ds.map(d=>{const ed=S.ktrEd===r.k+"|"+d,n=ktrSch(W,r,d).length,N=(r.schools||[]).length;return `<td${ed?' style="outline:2px solid var(--accent,#2a7)"':""}><input type="checkbox" data-ktrtick="${esc(r.k)}|${d}"${on.includes(d)?" checked":""}${dis} aria-label="${esc(r.k)} ${d}">${on.includes(d)?`<br><button class="chip" type="button" data-ktred="${esc(r.k)}|${d}" title="Schools served this day" style="padding:1px 6px;font-size:.75rem${n<N?";background:var(--wait-soft)":""}">${n}/${N} 🏫</button>`:""}</td>`}).join("")}
@@ -990,11 +1026,9 @@ function renderKTR(){const rs=ktrRoutes(),can=!S.pages?S.full:canEditTab("po");
   <tr><td colspan="2"><b>Total</b></td>${ds.map(d=>`<td><b>${rs.filter(r=>((W.t||{})[r.k]||[]).includes(d)).length||"-"}</b></td>`).join("")}<td><b>${c.trips}</b></td><td></td></tr></tbody></table></div>
   ${(()=>{if(!S.ktrEd)return "";const [ek,ed]=S.ktrEd.split("|"),r=rs.find(x=>x.k===ek);if(!r||!((W.t||{})[ek]||[]).includes(ed))return "";const on=ktrSch(W,r,ed);
     return `<div class="card" style="margin-top:10px"><b>🏫 ${esc(ek)} (${esc(r.sh)}) · ${esc(dayName(ed))}: schools that got meals this day</b><div class="bar" style="flex-wrap:wrap">${(r.schools||[]).map(id=>`<label class="chip"><input type="checkbox" data-ktrsch="${esc(ek)}|${ed}|${esc(id)}"${on.includes(id)?" checked":""}${dis}> ${esc(sNm(id))}</label>`).join("")}<button class="chip" type="button" data-ktred="">Close</button></div></div>`})()}</section>
-  ${(()=>{const kits=[...new Set(rs.map(r=>r.kit))],kit=kits.includes(S.ktrKit)?S.ktrKit:kits[0],k=ktrCalc(wk,kit);S.ktrKit=kit;
-    return `<section class="group"><div class="ghead"><h3>📄 One PO per kitchen · week ${esc(ktrLabel(wk))}</h3><span class="meta">${c.trips} trips in all</span></div>
-    <div class="bar" role="group" aria-label="Kitchen">${kits.map(id=>{const x=ktrCalc(wk,id);return `<button class="chip" type="button" data-ktrkit="${id}" aria-pressed="${id===kit}">${esc(x.ken)} · ${x.trips} trips</button>`}).join("")}</div>
-    <div class="bar"><button class="btn" type="button" data-ktrdl="${wk}|${kit}"${k.lines.length?"":" disabled"}>⬇ Excel · ${esc(k.ken)}</button><button class="btn ghost" type="button" data-ktrdl="${wk}|*"${c.lines.length?"":" disabled"}>⬇ All kitchens (ZIP)</button></div></section>
-    ${!k.lines.length?`<div class="empty">No trips ticked for ${esc(k.ken)} this week.</div>`:ktrFormHTML(k)}`})()}`}
+  <section class="group"><div class="ghead"><h3>📄 One PO for the week · all kitchens · ${esc(ktrLabel(wk))}</h3><span class="meta">${c.trips} trips</span></div>
+  <div class="bar"><button class="btn" type="button" data-ktrdl="${wk}|"${c.lines.length?"":" disabled"}>⬇ Excel · week ${esc(ktrLabel(wk))}</button></div></section>
+  ${!c.lines.length?`<div class="empty">No trips ticked this week.</div>`:ktrFormHTML(c)}`}
 function ktrFormHTML(c){const m=x=>x==null?"":money(x),T=c.priced;
   return `<div class="pf-wrap"><table class="pf" dir="rtl"><tr><td colspan="9" class="pf-title"><img src="${$(".brand img")?$(".brand img").src:""}" alt="HAND" class="pf-logo">أمر شراء &nbsp;&nbsp;&nbsp; Purchase Order</td></tr>
   <tr><th colspan="2">PO No. رقم أمر الشراء</th><td colspan="3"></td><th colspan="2">Purchafe Order Date تاريخ أمر شراء</th><td colspan="2" dir="ltr">${fdate(isoOf(prevDay(c.wk)))}</td></tr>
@@ -1048,7 +1082,7 @@ async function ktrBuild(wk,kit){const c=ktrCalc(wk,kit),n=c.lines.length,e=Math.
   zip.file("xl/workbook.xml",wbx);
   for(let i=1;i<=4;i++){const p="xl/worksheets/sheet"+i+".xml";let s=await zip.file(p).async("string");s=s.replace(/(<sheetView[^>]*?)\s*tabSelected="1"/,"$1");if(i===3)s=s.replace(/<sheetView /,'<sheetView tabSelected="1" ');zip.file(p,s)}
   return await zip.generateAsync({type:"uint8array",compression:"DEFLATE"})}
-const ktrFile=(wk,c)=>"Kitchen_Transportation_PO_"+(c.ken||"").replace(/\s*kitchen\s*$/i,"").replace(/[^A-Za-z0-9]+/g,"_")+"_week_"+wk+".xlsx";
+const ktrFile=(wk,c)=>!c.kit?"Kitchen_Transportation_PO_week_"+wk+".xlsx":"Kitchen_Transportation_PO_"+(c.ken||"").replace(/\s*kitchen\s*$/i,"").replace(/[^A-Za-z0-9]+/g,"_")+"_week_"+wk+".xlsx";
 async function ktrDownload(wk,kit){if(!S.downloads){toast("Download is not available here");return}
   try{await loadJs("https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js",()=>window.JSZip)}catch(e){toast("ما قدر يحمّل المكتبة");return}
   try{if(kit==="*"){const out=new JSZip(),kits=[...new Set(ktrRoutes().map(r=>r.kit))].filter(id=>ktrCalc(wk,id).lines.length);
@@ -1057,7 +1091,7 @@ async function ktrDownload(wk,kit){if(!S.downloads){toast("Download is not avail
     else{await S.downloads.save({filename:ktrFile(wk,ktrCalc(wk,kit)),data:await ktrBuild(wk,kit)});toast("نزل الملف")}}
   catch(e){if(e.code!=="declined")toast("Not downloaded: "+(e.message||e.code))}}
 function renderTR(){const k=S.trKind==="kit";
-  return `<div class="bar" role="group" aria-label="Transportation PO"><button class="chip" type="button" data-trkind="snack" aria-pressed="${!k}">🍎 Snack transport (daily)</button><button class="chip" type="button" data-trkind="kit" aria-pressed="${k}">🍲 Kitchen transport (weekly)</button></div>${k?renderKTR():renderPOAny("tr")}`}
+  return `<div class="bar" role="group" aria-label="Transportation PO"><button class="chip" type="button" data-trkind="snack" aria-pressed="${!k}">🍎 Snack transport</button><button class="chip" type="button" data-trkind="kit" aria-pressed="${k}">🍲 Kitchen transport (weekly)</button></div>${k?renderKTR():renderPOAny("tr")}`}
 function pomCalc(mon,from,to){const t=todayISO(),days=sortedDays().filter(d=>d>=PO_FROM&&d.slice(0,7)===mon&&d<=t&&(!from||+d.slice(8)>=from)&&(!to||+d.slice(8)<=to)&&dayRows(d).length);
   const L=PO_LINES.map(([code,name,u,price],i)=>({i,code,u,price,q:0,pcs:0,w:0,r:0}));let parcels=0,miss=new Set();const per=[];
   days.forEach(d=>{const c=poCalc(d);c.lines.forEach((l,i)=>{L[i].q+=l.q||0;if(l.src==="w")L[i].w++;else if(l.src==="r")L[i].r++;if(l.u==="kg")L[i].pcs+=c.tot[l.code]||0;else if(l.u==="kgfv")L[i].pcs+=FV_SVC.reduce((a,k)=>a+(c.tot[k]||0),0)});c.miss.forEach(m=>miss.add(m));parcels+=c.parcels;per.push({d,parcels:c.parcels,total:c.total,tr:c.trTotal})});
@@ -1081,8 +1115,8 @@ function pomBlock(title,c,main){const $m=x=>"$"+money(x),f=n=>Number(n||0).toLoc
   <tr style="background:var(--ok-soft)"><td colspan="6"><b>Net to pay after returns</b></td><td dir="ltr"><b>${$m(c.total+c.trTotal-rc.total)}</b></td></tr>`:"")(retCalc(c.days))}</tbody></table></div></section>`}
 /* Everything charged in the Snack PO for a returned snack comes back off: the goods, the F&V cleaning and sanitization (per kg)
    and the per-parcel services (wrapping, printing, bag, packaging). One entry per school, day and PO line. */
-function pomRets(days){const kg=Object.assign({},PPK0,S.po.ppk||{}),out=[];
-  days.forEach(d=>{let has=null;poRows(d).forEach(r=>{const o=retDed(d,r);if(!o)return;has=has||poCalc(d).lines;let fv=0;
+function pomRets(days,keep){const kg=Object.assign({},PPK0,S.po.ppk||{}),out=[];
+  days.forEach(d=>{let has=null;poRows(d).forEach(r=>{if(keep&&!keep(d,r.id))return;const o=retDed(d,r);if(!o)return;has=has||poCalc(d).lines;let fv=0;
     const add=(i,pcs,q)=>{const price=PO_LINES[i][3],cost=q*price,tva=i>=9?cost*TVA:0;
       out.push({d,school:S.schools[r.id]?.en||S.schools[r.id]?.name||r.id,item:PO_LINES[i][1],unit:POF.unit[i],pcs,q,price,cost,tva,after:cost+tva,why:o.why,svc:i>=14})};
     Object.entries(o.it).forEach(([k,pcs])=>{const i=PO_LINES.findIndex(l=>l[0]===k);if(i<0||i>=14||!pcs)return;const kgU=PO_LINES[i][2]==="kg",q=kgU?r2(pcs/(kg[k]||1)):pcs;if(kgU&&FV_SVC.includes(k))fv+=q;add(i,pcs,q)});
@@ -1174,8 +1208,8 @@ function xSet(x,ref,v){const col=ref.match(/[A-Z]+/)[0],row=ref.match(/\d+/)[0];
   const out=cells.map(c=>{const cc=c.match(/r="([A-Z]+)/)[1];if(!done&&colN(cc)>colN(col)){done=true;return ins+c}return c});if(!done)out.push(ins);
   return x.replace(rre,(a,b,_,e)=>b+out.join("")+e)}
 const GRN_RE={AP:/apple/i,BA:/banana/i,PE:/pear/i,CA:/carrot/i,CU:/cucumber/i,MI:/milk/i,PN:/peanut/i,MN:/raw nuts|mixed nuts|mix of raw/i,KK:/kaak|plain brioche/i,BC:/coco|raisin/i,BD:/dates? brioche|brioche[^,]*date/i,GP:/plum|janerik/i,PL:/plum/i,NE:/nectarine/i};
-function grnRows(d,c,days){days=days||[d];const qc=S.qc.find(q=>q.date===d),noqc=qcNoDay(d),sat=new Date(d+"T12:00:00").getDay()===6,iss=` See Issues ${days.map(x=>x.slice(8)+"/"+x.slice(5,7)).join(", ")}.`;
-  const ret={},pcs={},why={};pomRets(days).forEach(x=>{const i=PO_LINES.findIndex(l=>l[1]===x.item);ret[i]=r2((ret[i]||0)+x.q);if(x.pcs)pcs[i]=(pcs[i]||0)+x.pcs;(why[i]=why[i]||[]).push(x.school+" "+(x.pcs||x.q))});
+function grnRows(d,c,days,keep){days=days||[d];const qc=S.qc.find(q=>q.date===d),noqc=qcNoDay(d),sat=new Date(d+"T12:00:00").getDay()===6,iss=` See Issues ${days.map(x=>x.slice(8)+"/"+x.slice(5,7)).join(", ")}.`;
+  const ret={},pcs={},why={};pomRets(days,keep).forEach(x=>{const i=PO_LINES.findIndex(l=>l[1]===x.item);ret[i]=r2((ret[i]||0)+x.q);if(x.pcs)pcs[i]=(pcs[i]||0)+x.pcs;(why[i]=why[i]||[]).push(x.school+" "+(x.pcs||x.q))});
   return c.lines.map((l,i)=>({l,i})).filter(({l})=>l.q).map(({l,i})=>{const k=l.code,rq=ret[i]||0,svc=i>=14;
     let dec="Completed";if(!svc&&days.length>1){const ds=days.map(dd=>{const q=S.qc.find(z=>z.date===dd);if(!q)return "";const it=qcItems(q).filter(t=>GRN_RE[k]&&GRN_RE[k].test(t.product||""));return it.map(t=>t.decision||q.decision||"")}).flat().filter(Boolean);dec=ds.length?[...new Set(ds)].join(" / "):"No QC report"}
     else if(!svc){const it=qc?qcItems(qc).filter(t=>GRN_RE[k]&&GRN_RE[k].test(t.product||"")):[];dec=it.length?[...new Set(it.map(t=>t.decision||qc.decision||""))].join(" / "):!qc?(noqc?"No QC this day":sat?"No QC (Saturday)":"No QC report"):"Not in the QC report"}
@@ -1195,13 +1229,13 @@ function grnGrow(x,extra){if(extra<=0)return x;
   x=x.replace(/sqref="([^"]+)"/g,(m,r)=>`sqref="${sh(r)}"`).replace(/<formula1>([^<]+)<\/formula1>/g,(m,f)=>`<formula1>${shAbs(f)}</formula1>`);
   x=x.replace(/<dimension ref="A1:([A-Z]+)(\d+)"\/>/,(m,c,n)=>`<dimension ref="A1:${c}${+n+extra}"/>`);
   return x}
-function scnFill(x,d,c,days){days=days||[d];const R=days.flatMap(dd=>poRows(dd).map(r=>[r,retDed(dd,r)])).filter(z=>z[1]),n=R.reduce((a,[,o])=>a+o.n,0),nm=id=>S.schools[id]?.en||S.schools[id]?.name||id,cost=n*TRANS_PRICE;
-  const sch=new Set(days.flatMap(dd=>dayRows(dd).map(r=>r.id))).size;
-  x=xSet(x,"H2",xdate(d));x=xSet(x,"F5",fdate(d)+(days.length>1?" to "+fdate(days[days.length-1]):""));x=xSet(x,"H5","Accepted / مقبول");
-  x=xSet(x,"I5",n?`Transportation PO: ${c.parcels} snacks. Delivered: ${c.parcels-n}. Not delivered (not to be charged): ${n}.`:`Delivered: ${c.parcels} snacks to ${sch} schools.`);
+function scnFill(x,d,c,days,part){days=days||[d];const K=(dd,id)=>!part||part.keep(dd,id),R=days.flatMap(dd=>poRows(dd).filter(r=>K(dd,r.id)).map(r=>[r,retDed(dd,r)])).filter(z=>z[1]),n=R.reduce((a,[,o])=>a+o.n,0),nm=id=>S.schools[id]?.en||S.schools[id]?.name||id,cost=n*TRANS_PRICE;
+  const sch=new Set(days.flatMap(dd=>dayRows(dd).filter(r=>K(dd,r.id)).map(r=>r.id))).size;
+  x=xSet(x,"H2",xdate(d));x=xSet(x,"F5",part?part.when:fdate(d)+(days.length>1?" to "+fdate(days[days.length-1]):""));x=xSet(x,"H5","Accepted / مقبول");
+  x=xSet(x,"I5",n?`${part?"This delivery":"Transportation PO"}: ${c.parcels} snacks. Delivered: ${c.parcels-n}. Not delivered (not to be charged): ${n}.`:`Delivered: ${c.parcels} snacks to ${sch} school${sch===1?"":"s"}${part&&part.who!=="all schools"?" ("+part.who+")":""}.`);
   x=xSet(x,"A7",n?`Deduct transportation for ${n} snacks not delivered: ${n} × ${TRANS_PRICE} = $${money(cost)} + TVA 11% $${money(cost*TVA)} = $${money(cost*(1+TVA))}. ${R.map(([r,o])=>nm(r.id)+": "+o.n+" ("+o.why+")").join("; ")}. See Issues ${days.map(dd=>dd.slice(8)+"/"+dd.slice(5,7)).join(", ")}.`:"");
   return xSet(x,"G8","Yes / نعم")}
-function grnFill(x,d,c,days){const rows=grnRows(d,c,days),extra=Math.max(0,rows.length-9);x=grnGrow(x,extra);
+function grnFill(x,d,c,days,keep){const rows=grnRows(d,c,days,keep),extra=Math.max(0,rows.length-9);x=grnGrow(x,extra);
   x=xSet(x,"J2",xdate(loadDay(d)));x=xSet(x,"E3",TD.SUPPLIER_NAME||"");x=xSet(x,"J3",TD.DELIVERY_ADDR||"");
   for(let n=0;n<9+extra;n++){const r=5+n,g=rows[n];if(n>=9)x=xSet(x,"A"+r,n+1);x=xSet(x,"B"+r,g?g.desc:"");x=xSet(x,"E"+r,g?g.q:"");x=xSet(x,"F"+r,g?g.unit:"");x=xSet(x,"G"+r,g?g.rec:"");x=xSet(x,"H"+r,g&&g.q-g.rec>0?r2(g.q-g.rec):"");x=xSet(x,"J"+r,g?g.dec:"");x=xSet(x,"K"+r,g?g.rem:"")}
   if(TD.GRN_LOGISTICS_NAME)x=xSet(x,"F"+(16+extra),TD.GRN_LOGISTICS_NAME);
@@ -1213,7 +1247,7 @@ async function poDownload(d,kind){
   const buf=await poBuild(d,kind);
   try{await S.downloads.save({filename:poName(d,kind),data:buf});toast("نزل الملف")}catch(e){if(e.code!=="declined")toast("Not downloaded: "+(e.message||e.code))}
 }
-const poNameR=(R,kind)=>(kind==="tr"?"Transportation_PO_":"Snack_PO_")+R.from+"_to_"+R.to+".xlsx";
+const poNameR=(R,kind)=>{const ds=poRangeDays(R.from,R.to),f=ds[0]||R.from,t=ds[ds.length-1]||R.to;return (kind==="tr"?"Transportation_PO_":"Snack_PO_")+f+(t!==f?"_to_"+t:"")+".xlsx"};
 async function poDownloadR(R,kind){
   if(!S.downloads){toast("Download is not available here");return}
   try{await loadJs("https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js",()=>window.JSZip)}catch(e){toast("ما قدر يحمّل المكتبة");return}
@@ -1228,11 +1262,14 @@ async function poMonthDownload(mon,kind){
   const t=todayISO(),days=sortedDays().filter(d=>d>=PO_FROM&&d.slice(0,7)===mon&&d<=t&&dayRows(d).length);
   if(!days.length){toast("No delivery days in this month yet");return}
   const wks=[...new Set(sortedDays().filter(d=>d>=PO_FROM&&d.slice(0,7)===mon).map(wkStart))];
-  toast("Preparing "+days.length+" files…");
+  toast("Preparing the files…");
   try{const out=new JSZip();
-    for(const d of days)out.file("Week "+(wks.indexOf(wkStart(d))+1)+"/"+poName(d,kind),await poBuild(d,kind));
+    const seen=new Set();let nf=0;
+    for(const d of days){const w="Week "+(wks.indexOf(wkStart(d))+1)+"/";
+      if(d<PO_ORDER_FROM){out.file(w+poName(d,kind),await poBuild(d,kind));nf++;continue}
+      const o=poOrderOf(d),k=o.from+"|"+o.to;if(seen.has(k))continue;seen.add(k);out.file(w+poNameR(o,kind),await poBuild(d,kind,o));nf++}
     const buf=await out.generateAsync({type:"uint8array",compression:"DEFLATE"});
-    await S.downloads.save({filename:(kind==="tr"?"Transportation_PO_":"Snack_PO_")+monName(mon).replace(/\s+/g,"_")+"_until_"+days[days.length-1]+".zip",data:buf});toast(days.length+" files downloaded")}
+    await S.downloads.save({filename:(kind==="tr"?"Transportation_PO_":"Snack_PO_")+monName(mon).replace(/\s+/g,"_")+"_until_"+days[days.length-1]+".zip",data:buf});toast(nf+" files downloaded")}
   catch(e){if(e.code!=="declined")toast("Not downloaded: "+(e.message||e.code))}
 }
 /* Snack Po sheet: the 20 item rows are rows 9-28 (line i = row 9+i). Lines that were not ordered are DELETED (not hidden):
@@ -1254,40 +1291,64 @@ function poDropRows(x,keep){const K=keep.map(i=>9+i),drop=20-K.length;if(!drop)r
   x=x.replace(/<mergeCell ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"\/>/g,(m,a,r1,b,r2)=>{const n1=nr(+r1),n2=nr(+r2);return n1==null||n2==null?"":'<mergeCell ref="'+a+n1+':'+b+n2+'"/>'});
   x=x.replace(/<mergeCells count="\d+"/,()=>'<mergeCells count="'+(x.match(/<mergeCell ref=/g)||[]).length+'"');
   return x.replace(/<dimension ref="([A-Z]+\d+):([A-Z]+)(\d+)"/,(m,a,c,r)=>'<dimension ref="'+a+':'+c+nr(+r)+'"')}
+/* Copies a sheet of the template (with its own logo drawing and printer settings) as a new sheet at the end of the workbook. */
+async function xAddSheet(zip,src,name,xml){const F=Object.keys(zip.files),cnt=re=>F.filter(f=>re.test(f)).length;
+  const n=cnt(/^xl\/worksheets\/sheet\d+\.xml$/)+1,dn=cnt(/^xl\/drawings\/drawing\d+\.xml$/)+1,pn=cnt(/^xl\/printerSettings\/printerSettings\d+\.bin$/)+1;
+  zip.file(`xl/worksheets/sheet${n}.xml`,xml);
+  const rf=zip.file(`xl/worksheets/_rels/sheet${src}.xml.rels`);let rel=rf?await rf.async("string"):"",ct=await zip.file("[Content_Types].xml").async("string");
+  const dm=rel.match(/drawings\/drawing(\d+)\.xml/),pm=rel.match(/printerSettings\/printerSettings(\d+)\.bin/);
+  if(dm){zip.file(`xl/drawings/drawing${dn}.xml`,await zip.file(`xl/drawings/drawing${dm[1]}.xml`).async("string"));const dr=zip.file(`xl/drawings/_rels/drawing${dm[1]}.xml.rels`);
+    if(dr)zip.file(`xl/drawings/_rels/drawing${dn}.xml.rels`,await dr.async("string"));rel=rel.replace(/drawings\/drawing\d+\.xml/,`drawings/drawing${dn}.xml`);
+    ct=ct.replace("</Types>",`<Override PartName="/xl/drawings/drawing${dn}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/></Types>`)}
+  if(pm){zip.file(`xl/printerSettings/printerSettings${pn}.bin`,await zip.file(`xl/printerSettings/printerSettings${pm[1]}.bin`).async("uint8array"));rel=rel.replace(/printerSettings\/printerSettings\d+\.bin/,`printerSettings/printerSettings${pn}.bin`)}
+  if(rel)zip.file(`xl/worksheets/_rels/sheet${n}.xml.rels`,rel);
+  zip.file("[Content_Types].xml",ct.replace("</Types>",`<Override PartName="/xl/worksheets/sheet${n}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`));
+  const wr=await zip.file("xl/_rels/workbook.xml.rels").async("string");
+  zip.file("xl/_rels/workbook.xml.rels",wr.replace("</Relationships>",`<Relationship Id="rIdX${n}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${n}.xml"/></Relationships>`));
+  const wb=await zip.file("xl/workbook.xml").async("string"),idx=(wb.match(/<sheet /g)||[]).length,sid=Math.max(0,...[...wb.matchAll(/sheetId="(\d+)"/g)].map(m=>+m[1]))+1;
+  zip.file("xl/workbook.xml",wb.replace("</sheets>",`<sheet name="${xEsc(name)}" sheetId="${sid}" r:id="rIdX${n}"/></sheets>`));return idx}
+const shN=d=>fdate(d).replace(/-\d{4}$/,"");
 async function poBuild(d,kind,R){
   const tr=kind==="tr",c=R?poCalcR(R.from,R.to):poCalc(d),days=R?c.days:[d];if(R)d=c.days[0]||R.from;
   const bin=Uint8Array.from(atob(PO_TPL),ch=>ch.charCodeAt(0));const zip=await JSZip.loadAsync(bin);
   const setC=(x,ref,v)=>{const re=new RegExp('<c r="'+ref+'"([^>]*?)(?:/>|>([\\s\\S]*?)</c>)');const m=x.match(re);if(!m)throw new Error("cell "+ref);
     const at=m[1].replace(/\s*t="[^"]*"/,""),f=((m[2]||"").match(/<f>[\s\S]*?<\/f>/)||[""])[0];const body=f+(v==null||v===""?"":"<v>"+v+"</v>");
     return x.replace(re,()=>body?'<c r="'+ref+'"'+at+'>'+body+'</c>':'<c r="'+ref+'"'+at+'/>')};
-  const pd=xdate(isoOf(prevDay(d))),dd=xdate(d);let delRows=0,trExtra=0;
+  const pd=xdate(isoOf(prevDay(d))),dd=xdate(d);let delRows=0,trExtra=0;const ren=[],pa=[],shows=[];
   if(!tr){let x=await zip.file("xl/worksheets/sheet1.xml").async("string");
-    x=setC(x,"H2",pd);x=R?xSet(x,"C5",fdate(d)+" to "+fdate(c.days[c.days.length-1]||d)):setC(x,"C5",dd);let sub=0,tv=0;
+    x=setC(x,"H2",pd);x=R?xSet(x,"C5",fdate(d)+(c.to!==d?" to "+fdate(c.to):"")):setC(x,"C5",dd);let sub=0,tv=0;
     let n=0;c.lines.forEach((l,i)=>{const h=(l.q||0)*POF.price[i],r=9+i;sub+=h;if(i>=9)tv+=h;x=setC(x,"D"+r,l.q||null);x=setC(x,"H"+r,h);
       if(l.q)x=setC(x,"A"+r,++n)});
     const tva=tv*0.11,disc=(sub+tva)*DISC;x=setC(x,"H29",sub);x=setC(x,"H30",tva);x=setC(x,"H32",disc);x=setC(x,"H33",sub+tva-disc);
     x=poDropRows(x,c.lines.map((l,i)=>l.q?i:-1).filter(i=>i>=0));delRows=20-c.lines.filter(l=>l.q).length;
     zip.file("xl/worksheets/sheet1.xml",x);
-    zip.file("xl/worksheets/sheet2.xml",grnFill(await zip.file("xl/worksheets/sheet2.xml").async("string"),d,c,days))}
+    const g2=await zip.file("xl/worksheets/sheet2.xml").async("string");
+    if(R){const P=poParts(R);for(let k=0;k<P.length;k++){const p=P[k],nm="Snack GRN "+shN(p.d),rows=20+Math.max(0,grnRows(p.d,p.c,p.days,p.keep).length-9),xs=grnFill(g2,p.d,p.c,p.days,p.keep);
+        if(k)pa.push([await xAddSheet(zip,2,nm,xs),nm,"$A$1:$K$"+rows]);else{zip.file("xl/worksheets/sheet2.xml",xs);ren.push(["Snack GRN",nm,"$A$1:$K$20","$A$1:$K$"+rows])}shows.push(nm)}}
+    else zip.file("xl/worksheets/sheet2.xml",grnFill(g2,d,c,days))}
   else if(R){let x=await zip.file("xl/worksheets/sheet3.xml").async("string");const L=trLines(c);trExtra=Math.max(0,L.length-1);x=ktrGrow(x,trExtra);
     const fx=(x,ref,f)=>{x=xSet(x,ref,null);return x.replace(new RegExp('<c r="'+ref+'"([^>]*?)/>'),(m,at)=>`<c r="${ref}"${at.replace(/\s*t="[^"]*"/,"")}><f>${f}</f></c>`)};
-    x=setC(x,"H2",pd);x=xSet(x,"C5",fdate(d)+" to "+fdate(c.days[c.days.length-1]||d));
+    x=setC(x,"H2",pd);x=xSet(x,"C5",fdate(d)+(c.to!==d?" to "+fdate(c.to):""));
     L.forEach((l,i)=>{const r=9+i;x=xSet(x,"A"+r,i+1);x=xSet(x,"B"+r,l.desc);x=xSet(x,"D"+r,l.n);x=xSet(x,"E"+r,"snack");x=xSet(x,"F"+r,"USD");x=xSet(x,"G"+r,TRANS_PRICE);x=fx(x,"H"+r,"G"+r+"*D"+r);x=xSet(x,"I"+r,l.rem)});
     x=x.replace(/(<f>[^<]*<\/f>)<v>[^<]*<\/v>/g,"$1");zip.file("xl/worksheets/sheet3.xml",x);
-    zip.file("xl/worksheets/sheet4.xml",scnFill(await zip.file("xl/worksheets/sheet4.xml").async("string"),d,c,days))}
+    const s4=await zip.file("xl/worksheets/sheet4.xml").async("string"),P=poParts(R);
+    for(let k=0;k<P.length;k++){const p=P[k],nm="Transportation SCN "+shN(p.d),xs=scnFill(s4,p.d,p.c,p.days,p);
+      if(k)pa.push([await xAddSheet(zip,4,nm,xs),nm,"$A$1:$I$14"]);else{zip.file("xl/worksheets/sheet4.xml",xs);ren.push(["Transportation SCN",nm,"$A$1:$I$14","$A$1:$I$14"])}shows.push(nm)}}
   else{let x=await zip.file("xl/worksheets/sheet3.xml").async("string");const h=c.parcels*TRANS_PRICE;
     x=setC(x,"H2",pd);x=setC(x,"C5",dd);x=setC(x,"D9",c.parcels||null);x=setC(x,"H9",h);x=setC(x,"H10",h);x=setC(x,"H11",h*0.11);x=setC(x,"H14",h*1.11);
     zip.file("xl/worksheets/sheet3.xml",x);
     zip.file("xl/worksheets/sheet4.xml",scnFill(await zip.file("xl/worksheets/sheet4.xml").async("string"),d,c))}
-  const show=tr?["Transportation PO","Transportation SCN"]:["Snack Po","Snack GRN"],first=tr?3:1;
+  const show=R?[tr?"Transportation PO":"Snack Po",...shows]:tr?["Transportation PO","Transportation SCN"]:["Snack Po","Snack GRN"],first=tr?3:1;
   let wbx=await zip.file("xl/workbook.xml").async("string");
+  ren.forEach(([o,nm,a,b])=>{wbx=wbx.replace(`<sheet name="${o}"`,`<sheet name="${nm}"`).split(`'${o}'!${a}`).join(`'${nm}'!${b}`)});
+  if(pa.length)wbx=wbx.replace("</definedNames>",pa.map(([i,nm,a])=>`<definedName name="_xlnm.Print_Area" localSheetId="${i}">'${nm}'!${a}</definedName>`).join("")+"</definedNames>");
   if(tr&&trExtra)wbx=wbx.replace(/('Transportation PO'!\$A\$1:\$I\$)(\d+)/,(m,a,n)=>a+(+n+trExtra));
-  if(!tr){const extra=Math.max(0,grnRows(d,c,days).length-9);if(extra)wbx=wbx.replace(/('Snack GRN'!\$A\$1:\$K\$)(\d+)/,(m,a,n)=>a+(+n+extra));
-    if(delRows)wbx=wbx.replace(/('Snack Po'!\$A\$1:\$I\$)(\d+)/,(m,a,n)=>a+(+n-delRows))}
+  if(!tr&&!R){const extra=Math.max(0,grnRows(d,c,days).length-9);if(extra)wbx=wbx.replace(/('Snack GRN'!\$A\$1:\$K\$)(\d+)/,(m,a,n)=>a+(+n+extra))}
+  if(!tr&&delRows)wbx=wbx.replace(/('Snack Po'!\$A\$1:\$I\$)(\d+)/,(m,a,n)=>a+(+n-delRows));
   wbx=wbx.replace(/<sheet name="([^"]+)"([^>]*?)\/>/g,(a,n,r)=>`<sheet name="${n}"${r.replace(/\s*state="[^"]*"/,"")}${show.includes(n)?"":' state="hidden"'}/>`)
     .replace(/activeTab="\d+"/,'activeTab="'+(first-1)+'"').replace(/<calcPr([^>]*?)\/>/,(a,r)=>'<calcPr'+r.replace(/\s*fullCalcOnLoad="[^"]*"/,"")+' fullCalcOnLoad="1"/>');
   zip.file("xl/workbook.xml",wbx);
-  for(let i=1;i<=4;i++){const p="xl/worksheets/sheet"+i+".xml";let x=await zip.file(p).async("string");x=x.replace(/(<sheetView[^>]*?)\s*tabSelected="1"/,"$1");if(i===first)x=x.replace(/<sheetView /,'<sheetView tabSelected="1" ');zip.file(p,x)}
+  for(const p of Object.keys(zip.files).filter(f=>/^xl\/worksheets\/sheet\d+\.xml$/.test(f))){let x=await zip.file(p).async("string");x=x.replace(/(<sheetView[^>]*?)\s*tabSelected="1"/,"$1");if(p==="xl/worksheets/sheet"+first+".xml")x=x.replace(/<sheetView /,'<sheetView tabSelected="1" ');zip.file(p,x)}
   return await zip.generateAsync({type:"uint8array",compression:"DEFLATE"});
 }
 function savePO(patch){Object.assign(S.po,patch);render();if(S.db)S.db.collection("settings").doc("po").set(S.po).then(()=>toast("Saved")).catch(()=>toast("Not saved"))}
@@ -1907,7 +1968,7 @@ document.addEventListener("click",async e=>{
   {const rl=e.target.closest&&e.target.closest("[data-replite]");if(rl){S.repLite=rl.dataset.replite==="1";render();return}const rm=e.target.closest&&e.target.closest("[data-repmon],[data-reppart]");if(rm){if(rm.dataset.repmon)S.repMon=rm.dataset.repmon;else S.repPart=+rm.dataset.reppart;render();return}if(e.target.id==="repWord"){repWord(e.target);return}if(e.target.id==="repXls"){repXls();return}}{const pm=e.target.closest&&e.target.closest("[data-pommon]");if(pm){S.pomMon=pm.dataset.pommon;render();return}if(e.target.id==="pomXls"){pomXls();return}}
   {const j=e.target.closest&&e.target.closest("[data-jump]");if(j){const id=j.dataset.jump;if(id==="top")window.scrollTo({top:0,behavior:"smooth"});else document.getElementById(id)?.scrollIntoView({behavior:"smooth"});return}}
   const t=e.target;
-  const dayB=t.closest("[data-day]");if(dayB){S.day=dayB.dataset.day;render();return}
+  const dayB=t.closest("[data-day]");if(dayB){S.day=dayB.dataset.day;S.poR=null;render();return}
   const monB=t.closest("[data-month]");if(monB){S.day=pickIn(sortedDays().filter(d=>d.slice(0,7)===monB.dataset.month));render();return}
   const wkB=t.closest("[data-week]");if(wkB){const m=S.day.slice(0,7);S.day=pickIn(sortedDays().filter(d=>d.slice(0,7)===m&&wkStart(d)===wkB.dataset.week));render();return}
   if(t.id==="onlyMiss"){S.onlyMissing=!S.onlyMissing;render();return}
@@ -1915,7 +1976,7 @@ document.addEventListener("click",async e=>{
   const pmo=t.closest("[data-pomonth]");if(pmo){if(!S.pages||(canReadTab("po")&&canReadTab("tr"))){pmo.disabled=true;await poMonthDownload(pmo.dataset.pomonth,pmo.dataset.kind||"po");pmo.disabled=false}return}
   if(t.closest("[data-porgo]")){const v=$("#view"),f=v.querySelector("[data-porf]").value,to=v.querySelector("[data-port]").value;if(to<f){toast("To is before From");return}S.poR={from:f,to};render();return}
   if(t.closest("[data-porx]")){S.poR=null;render();return}
-  const prd=t.closest("[data-pordl]");if(prd){if(S.poR&&(!S.pages||(canReadTab("po")&&canReadTab("tr")))){prd.disabled=true;await poDownloadR(S.poR,prd.dataset.pordl||"po");prd.disabled=false}return}
+  const prd=t.closest("[data-pordl]");if(prd){const [k,f,to]=prd.dataset.pordl.split("|");if(f&&to&&(!S.pages||(canReadTab("po")&&canReadTab("tr")))){prd.disabled=true;await poDownloadR({from:f,to},k||"po");prd.disabled=false}return}
   const pdl=t.closest("[data-podl]");if(pdl){if(!S.pages||(canReadTab("po")&&canReadTab("tr")))poDownload(pdl.dataset.podl,pdl.dataset.kind||"po");return}
   if(t.id==="onlyErr"){S.onlyErr=!S.onlyErr;render();return}
   if(t.id==="allGot"){
