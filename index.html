@@ -834,11 +834,12 @@ const r2=x=>Math.round(x*100)/100;
 function poWeighed(d,code){if(d<WT_MANUAL_FROM)return null;const w=(S.weights||[]).find(x=>x._id===d+"_"+code);
   if(!w||w.in===""||w.in==null||!isFinite(+w.in))return null;const ret=w.ret===""||w.ret==null||!isFinite(+w.ret)?0:+w.ret;
   return {in:+w.in,ret,q:Math.max(0,r2(+w.in-ret))}}
-/* His rule (29 Dec 2026, from January 2027): ONE range (pieces per kg) per fruit and vegetable for the whole month, from the real weights.
+/* His rule (29 Dec 2026, from December 2026, his card choice): ONE range (pieces per kg) per fruit and vegetable for the whole month, from the real weights.
    Month range = pieces that went out on the weighed days ÷ their actual kg (Received − Returned to supplier), 4 decimals.
    Every day's PO kg = that day's pieces ÷ the month range, so each day follows the one range and the month adds up to the real weight.
-   Days without a weight use the month range too. Until the last weight of the month is in, the range (and each day's kg) can still change. */
-const PO_MR_FROM="2027-01-01";
+   Days without a weight use the month range too. Until the last weight of the month is in, the range (and each day's kg) can still change.
+   School returns that the GRN deducts are turned into kg with the same month range. */
+const PO_MR_FROM="2026-12-01";
 const monEn=m=>new Date(m+"-15T12:00:00").toLocaleDateString("en-GB",{month:"long",year:"numeric"});
 /* Pieces of each fruit/vegetable that went out on day d (the PO pieces plus what schools returned) and that day's actual kg. */
 function fvDay(d){const o={},add=(k,v)=>{if(FV.includes(k)&&v)(o[k]=o[k]||{out:0}).out+=v};
@@ -852,6 +853,8 @@ function fvMonthCalc(mon){const P={},W={},N={},L={},R={};
 /* Kept only while the current code runs (cleared on the next task), so new data always gives a fresh range. */
 let _fvMR=null;
 function fvMonthRange(mon){if(mon<PO_MR_FROM.slice(0,7))return {};if(!_fvMR){_fvMR={};queueMicrotask(()=>{_fvMR=null})}return _fvMR[mon]||(_fvMR[mon]=fvMonthCalc(mon))}
+/* Pieces per kg used on day d: the month range (where the month has weights), else the supplier range. */
+function ppkOn(d){const kg=Object.assign({},PPK0,S.po.ppk||{});if(d>=PO_MR_FROM){const R=fvMonthRange(d.slice(0,7));Object.keys(R).forEach(k=>kg[k]=R[k].r)}return kg}
 /* The month range card (Snack PO, PO Month and Weights pages). */
 function fvMonthCard(mon){if(mon<PO_MR_FROM.slice(0,7))return "";const R=fvMonthRange(mon),ks=FV.filter(k=>R[k]),f=x=>Number(x).toLocaleString("en-US",{maximumFractionDigits:2});
   if(!ks.length)return `<section class="card"><h3 style="margin:0 0 4px">📅 Month range · ${esc(monEn(mon))}</h3><p class="status-line" style="margin:0">No weights entered this month yet. Until then the PO uses the supplier range.</p></section>`;
@@ -996,7 +999,7 @@ function renderPOAny(kind){const tr=kind==="tr";
   ${poFormHTML(c,kind)}
   ${tr?"":`${c.lines.some(l=>l.src)?`<p class="status-line">Fruits and vegetables: ${c.lines.some(l=>l.src==="m")?"📅 = month range (pieces ÷ the month's pieces per kg from the real weights) · ":""}⚖ = weighed (Received kg − Returned kg, Weights page) · ≈ = range (pieces ÷ pieces per kg, used when Received kg is empty).</p>`:""}${how}`}`}
 function renderPO(){return renderPOAny("po")}
-function poRetBox(d){const kg=Object.assign({},PPK0,S.po.ppk||{}),R=poRows(d).map(r=>[r,retDed(d,r)]).filter(x=>x[1]),sk=skipRows(d);
+function poRetBox(d){const kg=ppkOn(d),R=poRows(d).map(r=>[r,retDed(d,r)]).filter(x=>x[1]),sk=skipRows(d);
   if(!R.length&&!sk.length)return "";
   const ks=[...new Set(R.flatMap(([,o])=>Object.keys(o.it)))],tot={},nm=id=>S.schools[id].en||S.schools[id].name;
   const kgT=(k,v)=>{const l=PO_LINES.find(l=>l[0]===k);return l&&l[2]==="kg"&&kg[k]>0?` <small>(${r2(v/kg[k])} kg)</small>`:""};
@@ -1007,11 +1010,11 @@ function poRetBox(d){const kg=Object.assign({},PPK0,S.po.ppk||{}),R=poRows(d).ma
   ${R.length>1?`<tr><td colspan="3"><b>Total</b></td><td><b>${R.reduce((a,[,o])=>a+o.n,0)}</b></td>${ks.map(k=>`<td dir="ltr"><b>${tot[k]}</b>${kgT(k,tot[k])}</td>`).join("")}<td></td></tr>`:""}</tbody></table></div>`:""}
 </section>`}
 /* His rule (7 Dec): a school that received NOTHING is cancelled from the PO completely (not in the GRN). Listed in its own box under the PO. */
-function skipTable(list){const kg=Object.assign({},PPK0,S.po.ppk||{}),nm=id=>S.schools[id].en||S.schools[id].name,ks=[...new Set(list.flatMap(([,r])=>Object.keys(r.it||{})))],tot={};
-  const kgT=(k,v)=>{const l=PO_LINES.find(l=>l[0]===k);return l&&l[2]==="kg"&&kg[k]>0?` <small>(${r2(v/kg[k])} kg)</small>`:""};
+function skipTable(list){const nm=id=>S.schools[id].en||S.schools[id].name,ks=[...new Set(list.flatMap(([,r])=>Object.keys(r.it||{})))],tot={};
+  const kgT=(k,v,d)=>{const kg=ppkOn(d||(list[0]||[])[0]||""),l=PO_LINES.find(l=>l[0]===k);return l&&l[2]==="kg"&&kg[k]>0?` <small>(${r2(v/kg[k])} kg)</small>`:""};
   list.forEach(([,r])=>ks.forEach(k=>tot[k]=(tot[k]||0)+((r.it||{})[k]||0)));const n=list.reduce((a,[,r])=>a+(r.am||0)+(r.pm||0),0);
   return `<div style="overflow-x:auto"><table class="sumt" style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left">Date</th><th style="text-align:left">School</th><th>Snacks</th>${ks.map(k=>`<th>${esc(INAME[k]||k)}</th>`).join("")}<th style="text-align:left">Reason</th></tr></thead><tbody>
-  ${list.map(([d,r])=>`<tr><td>${esc(dayName(d))}</td><td>${esc(nm(r.id))}</td><td><b>${(r.am||0)+(r.pm||0)}</b>${r.nd?" <small>(part)</small>":""}</td>${ks.map(k=>`<td dir="ltr">${(r.it||{})[k]?r.it[k]+kgT(k,r.it[k]):"-"}</td>`).join("")}<td>${esc(r.nd?(rec(d,r.id).retNote||"Part not delivered"):(rec(d,r.id).skipNote||"Not delivered"))}</td></tr>`).join("")}
+  ${list.map(([d,r])=>`<tr><td>${esc(dayName(d))}</td><td>${esc(nm(r.id))}</td><td><b>${(r.am||0)+(r.pm||0)}</b>${r.nd?" <small>(part)</small>":""}</td>${ks.map(k=>`<td dir="ltr">${(r.it||{})[k]?r.it[k]+kgT(k,r.it[k],d):"-"}</td>`).join("")}<td>${esc(r.nd?(rec(d,r.id).retNote||"Part not delivered"):(rec(d,r.id).skipNote||"Not delivered"))}</td></tr>`).join("")}
   ${list.length>1?`<tr><td colspan="2"><b>Total</b></td><td><b>${n}</b></td>${ks.map(k=>`<td dir="ltr"><b>${tot[k]}</b>${kgT(k,tot[k])}</td>`).join("")}<td></td></tr>`:""}</tbody></table></div>`}
 function poSkipBox(d){const sk=skipRows(d).concat(ndRows(d));if(!sk.length)return "";
   return `<section class="card" style="border:2px solid var(--bad,#c0392b)"><h3 style="margin:0 0 4px">🚫 Not delivered to the school · cancelled from this PO · ${esc(dayName(d))}</h3><p class="status-line" style="margin:0 0 8px">These snacks never reached the school (returned to the warehouse). They are NOT in this PO, the Transportation PO, the GRN or the SCN.</p>${skipTable(sk.map(r=>[d,r]))}</section>`}
@@ -1189,8 +1192,8 @@ function pomBlock(title,c,main){const $m=x=>"$"+money(x),f=n=>Number(n||0).toLoc
   <tr style="background:var(--ok-soft)"><td colspan="6"><b>Net to pay after returns</b></td><td dir="ltr"><b>${$m(c.total+c.trTotal-rc.total)}</b></td></tr>`:"")(retCalc(c.days))}</tbody></table></div></section>`}
 /* Everything charged in the Snack PO for a returned snack comes back off: the goods, the F&V cleaning and sanitization (per kg)
    and the per-parcel services (wrapping, printing, bag, packaging). One entry per school, day and PO line. */
-function pomRets(days,keep){const kg=Object.assign({},PPK0,S.po.ppk||{}),out=[];
-  days.forEach(d=>{let has=null;poRows(d).forEach(r=>{if(keep&&!keep(d,r.id))return;const o=retDed(d,r);if(!o)return;has=has||poCalc(d).lines;let fv=0;
+function pomRets(days,keep){const out=[];
+  days.forEach(d=>{let has=null;const kg=ppkOn(d);poRows(d).forEach(r=>{if(keep&&!keep(d,r.id))return;const o=retDed(d,r);if(!o)return;has=has||poCalc(d).lines;let fv=0;
     const add=(i,pcs,q)=>{const price=PO_LINES[i][3],cost=q*price,tva=i>=9?cost*TVA:0;
       out.push({d,school:S.schools[r.id]?.en||S.schools[r.id]?.name||r.id,item:PO_LINES[i][1],unit:POF.unit[i],pcs,q,price,cost,tva,after:cost+tva,why:o.why,svc:i>=14})};
     Object.entries(o.it).forEach(([k,pcs])=>{const i=PO_LINES.findIndex(l=>l[0]===k);if(i<0||i>=14||!pcs)return;const kgU=PO_LINES[i][2]==="kg",q=kgU?r2(pcs/(kg[k]||1)):pcs;if(kgU&&FV_SVC.includes(k))fv+=q;add(i,pcs,q)});
