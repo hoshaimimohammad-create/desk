@@ -735,25 +735,26 @@ async function qcNoSave(btn){const pack=$("#q_nopack").value,why=($("#q_note")||
 /* Until 30 Nov 2026 the return was calculated (received - waybill kg). From 1 Dec 2026 it is typed by hand; old days stay as they were. */
 const WT_MANUAL_FROM="2026-12-01";
 function wtRows(d){
-  const c=poCalc(d),kg=Object.assign({},PPK0,S.po.ppk||{});
+  const c=poCalc(d),kg=Object.assign({},PPK0,S.po.ppk||{}),mr=fvMonthRange(d.slice(0,7));
   return FV.filter(k=>c.tot[k]).map(k=>{const w=S.weights.find(x=>x._id===d+"_"+k)||{};
-    const pcs=c.tot[k],exp=kg[k]>0?r2(pcs/kg[k]):null;
+    const pcs=c.tot[k],m=mr[k],exp=m?r2(pcs/m.r):kg[k]>0?r2(pcs/kg[k]):null;
     const rin=w.in??"",man=d>=WT_MANUAL_FROM;let bad="",ret=man?(w.ret??""):"",short=0;
     if(rin!==""&&exp!=null){const df=r2(Number(rin)-exp);if(!man)ret=df>0?df:0;short=(df<0&&-df>Math.max(exp*0.03,1))?r2(-df):0}
     const pw=poWeighed(d,k),net=pw?pw.q:null,dif=net!=null&&exp!=null?r2(net-exp):null;
-    return {k,name:INAME[k]||k,pcs,exp,in:rin,bad,ret,man,short,note:w.note||"",net,dif}})}
+    return {k,name:INAME[k]||k,pcs,exp,in:rin,bad,ret,man,short,note:w.note||"",net,dif,mr:!!m}})}
 /* The highlighted comment: where the actual weight (Received − Returned) differs from the supplier range (pieces ÷ pieces per kg). */
 function wtDiffNote(d){const rows=wtRows(d).filter(r=>r.dif);if(!rows.length)return "";const sg=x=>(x>0?"+":"")+x.toLocaleString("en");
+  if(d>=PO_MR_FROM)return `<div class="flag wt-diff">📅 <b>This day: actual weight vs the month range</b> (the PO uses the month range; over the whole month they add up):<br>${rows.map(r=>`${esc(r.name)}: ${r.mr?"month range":"supplier range"} ${r.exp.toLocaleString("en")} kg · actual ${r.net.toLocaleString("en")} kg · <b>${sg(r.dif)} kg</b>`).join("<br>")}</div>`;
   return `<div class="flag wt-diff">⚠ <b>Difference between the supplier range and the actual weight</b> received and sent to the schools (the PO uses the actual weight):<br>${rows.map(r=>`${esc(r.name)}: range ${r.exp.toLocaleString("en")} kg · actual ${r.net.toLocaleString("en")} kg · <b>${sg(r.dif)} kg</b>`).join("<br>")}</div>`}
 /* Weights table. From 1 Dec: Item, Pieces, Received, Returned, Actual kg → PO, Supplier range kg, Difference, Note (his order, 3 Dec). Before: unchanged. */
-function wtTable(d,rows,tot,n){const man=d>=WT_MANUAL_FROM,f=x=>Number(x).toLocaleString("en");
+function wtTable(d,rows,tot,n){const man=d>=WT_MANUAL_FROM,mon=d>=PO_MR_FROM,f=x=>Number(x).toLocaleString("en");
   const C={
     pcs:["Pieces",r=>f(r.pcs),()=>f(tot("pcs"))],
-    exp:[man?"Supplier range kg":"Waybill kg",r=>r.exp==null?`<small class="warn-t">no pcs/kg</small>`:f(r.exp),()=>f(tot("exp"))],
+    exp:[mon?"Month range kg → PO":man?"Supplier range kg":"Waybill kg",r=>r.exp==null?`<small class="warn-t">no pcs/kg</small>`:mon?(r.mr?`<b>${f(r.exp)}</b>`:`<small title="No weight this month yet: supplier range">≈ ${f(r.exp)}</small>`):f(r.exp),()=>f(tot("exp"))],
     in:["Received kg",r=>`<input type="number" step="0.01" min="0" inputmode="decimal" data-wt="${d}|${r.k}" data-f="in" value="${n(r.in)}">${r.short?`<small class="wt-short">Short ${f(r.short)} kg</small>`:""}`,()=>f(tot("in")),1],
     ret:["Returned to supplier kg",r=>r.man?`<input type="number" step="0.01" min="0" inputmode="decimal" data-wt="${d}|${r.k}" data-f="ret" value="${n(r.ret)}">`:n(r.ret)===""?"—":f(r.ret),()=>f(tot("ret")),man],
-    net:["Actual kg → PO",r=>r.net!=null?`<b>${f(r.net)}</b>`:r.exp!=null?`<small title="No Received kg yet: the PO uses the range">≈ ${f(r.exp)}</small>`:"—",()=>f(r2(rows.reduce((a,r)=>a+(r.net!=null?r.net:r.exp||0),0)))],
-    dif:["Difference vs range",r=>r.dif?`<b style="color:${r.dif<0?"var(--bad)":"var(--warn)"}">${(r.dif>0?"+":"")+f(r.dif)}</b>`:r.dif===0?"0":"—",()=>(x=>x?(x>0?"+":"")+f(x):"0")(r2(rows.reduce((a,r)=>a+(r.dif||0),0)))]};
+    net:[mon?"Actual kg":"Actual kg → PO",r=>r.net!=null?(mon?f(r.net):`<b>${f(r.net)}</b>`):!mon&&r.exp!=null?`<small title="No Received kg yet: the PO uses the range">≈ ${f(r.exp)}</small>`:"—",()=>f(r2(rows.reduce((a,r)=>a+(r.net!=null?r.net:mon?0:r.exp||0),0)))],
+    dif:[mon?"Actual − month range":"Difference vs range",r=>r.dif?`<b style="color:${r.dif<0?"var(--bad)":"var(--warn)"}">${(r.dif>0?"+":"")+f(r.dif)}</b>`:r.dif===0?"0":"—",()=>(x=>x?(x>0?"+":"")+f(x):"0")(r2(rows.reduce((a,r)=>a+(r.dif||0),0)))]};
   const cols=man?["pcs","in","ret","net","exp","dif"]:["pcs","exp","in","ret"];
   const td=(k,html)=>`<td${C[k][3]?"":' class="n"'}>${html}</td>`;
   return `<div class="tbl"><table class="wt-tbl${man?" wt-dec":""}"><thead><tr><th>Item</th>${cols.map(k=>`<th${C[k][3]?"":' class="n"'}>${C[k][0]}</th>`).join("")}<th>Note</th></tr></thead><tbody>
@@ -770,9 +771,9 @@ function renderWt(){
   const tot=f=>r2(rows.reduce((a,r)=>a+(Number(r[f])||0),0));
   return `${navHTML(days)}
   <section class="card"><h3>F&amp;V weight form · ${esc(dayName(d))}</h3>
-  <p class="status-line">${d>=WT_MANUAL_FROM?"Fill <b>Received kg</b> and <b>Returned to supplier kg</b> by hand.":"Fill <b>Received kg</b> only. If Received is more than Waybill kg, the difference goes to Returned to supplier automatically (days before 1 December)."} Pieces come from the Waybill Tracker (re-read every day, old days too). ${d>=WT_MANUAL_FROM?"Supplier range kg = pieces ÷ pieces per kg (estimate). Actual kg → PO = Received − Returned.":"Waybill kg = pieces ÷ pieces per kg. A small gap under the Waybill kg (up to 3%) is normal, because Waybill kg is an estimate from pieces."} Print the form every day and attach it to the PO.</p>
+  <p class="status-line">${d>=WT_MANUAL_FROM?"Fill <b>Received kg</b> and <b>Returned to supplier kg</b> by hand.":"Fill <b>Received kg</b> only. If Received is more than Waybill kg, the difference goes to Returned to supplier automatically (days before 1 December)."} Pieces come from the Waybill Tracker (re-read every day, old days too). ${d>=PO_MR_FROM?"Actual kg = Received − Returned. Month range kg → PO = pieces ÷ the month range (one number per item for the whole month, from the real weights; see below).":d>=WT_MANUAL_FROM?"Supplier range kg = pieces ÷ pieces per kg (estimate). Actual kg → PO = Received − Returned.":"Waybill kg = pieces ÷ pieces per kg. A small gap under the Waybill kg (up to 3%) is normal, because Waybill kg is an estimate from pieces."} Print the form every day and attach it to the PO.</p>
   ${S.days[d]&&S.days[d].src==="order"?`<div class="flag">⚠ Waybill Tracker for this day is not filled yet. Pieces shown are from the ORDER for now; they change to the tracker numbers automatically.</div>`:`<p class="status-line">Pieces source: Waybill Tracker${S.days[d]&&S.days[d].trkAt?` · last read ${esc(String(S.days[d].trkAt).slice(0,16).replace("T"," "))}`:""}</p>`}
-  ${rows.length?wtTable(d,rows,tot,n)+`${d>=WT_MANUAL_FROM?wtDiffNote(d):""}`:`<div class="empty">No fruits or vegetables on this day.</div>`}
+  ${rows.length?wtTable(d,rows,tot,n)+`${d>=WT_MANUAL_FROM?wtDiffNote(d):""}`:`<div class="empty">No fruits or vegetables on this day.</div>`}${fvMonthCard(d.slice(0,7))}
   <div class="bar"><button class="btn" id="wtPrint" type="button" data-d="${d}">🖨 Print form (Word)</button><button class="btn ghost" id="xlsWtDay" type="button" data-d="${d}">Download Excel (this day)</button><button class="btn ghost" id="xlsWt" type="button">Download Excel (all days)</button></div>
   </section>`}
 async function saveWt(d,k,f,v){
@@ -833,15 +834,40 @@ const r2=x=>Math.round(x*100)/100;
 function poWeighed(d,code){if(d<WT_MANUAL_FROM)return null;const w=(S.weights||[]).find(x=>x._id===d+"_"+code);
   if(!w||w.in===""||w.in==null||!isFinite(+w.in))return null;const ret=w.ret===""||w.ret==null||!isFinite(+w.ret)?0:+w.ret;
   return {in:+w.in,ret,q:Math.max(0,r2(+w.in-ret))}}
+/* His rule (29 Dec 2026, from January 2027): ONE range (pieces per kg) per fruit and vegetable for the whole month, from the real weights.
+   Month range = pieces that went out on the weighed days ÷ their actual kg (Received − Returned to supplier), 4 decimals.
+   Every day's PO kg = that day's pieces ÷ the month range, so each day follows the one range and the month adds up to the real weight.
+   Days without a weight use the month range too. Until the last weight of the month is in, the range (and each day's kg) can still change. */
+const PO_MR_FROM="2027-01-01";
+const monEn=m=>new Date(m+"-15T12:00:00").toLocaleDateString("en-GB",{month:"long",year:"numeric"});
+/* Pieces of each fruit/vegetable that went out on day d (the PO pieces plus what schools returned) and that day's actual kg. */
+function fvDay(d){const o={},add=(k,v)=>{if(FV.includes(k)&&v)(o[k]=o[k]||{out:0}).out+=v};
+  dayRows(d).forEach(r=>{if(rcvPO(d,r))Object.entries(retOf(d,r).it).forEach(([k,v])=>add(k,v))});
+  poRows(d).forEach(r=>Object.entries(r.it||{}).forEach(([k,v])=>add(k,v)));
+  Object.keys(o).forEach(k=>{const w=poWeighed(d,k);o[k].w=w?w.q:null});return o}
+function fvMonthCalc(mon){const P={},W={},N={},L={},R={};
+  sortedDays().filter(d=>d>=PO_MR_FROM&&d.slice(0,7)===mon&&dayRows(d).length).forEach(d=>Object.entries(fvDay(d)).forEach(([k,x])=>{
+    if(x.w==null||!x.out)return;P[k]=(P[k]||0)+x.out;W[k]=r2((W[k]||0)+x.w);N[k]=(N[k]||0)+1;L[k]=d}));
+  Object.keys(P).forEach(k=>{if(W[k]>0)R[k]={r:+(P[k]/W[k]).toFixed(4),pcs:P[k],kg:W[k],n:N[k],last:L[k]}});return R}
+/* Kept only while the current code runs (cleared on the next task), so new data always gives a fresh range. */
+let _fvMR=null;
+function fvMonthRange(mon){if(mon<PO_MR_FROM.slice(0,7))return {};if(!_fvMR){_fvMR={};queueMicrotask(()=>{_fvMR=null})}return _fvMR[mon]||(_fvMR[mon]=fvMonthCalc(mon))}
+/* The month range card (Snack PO, PO Month and Weights pages). */
+function fvMonthCard(mon){if(mon<PO_MR_FROM.slice(0,7))return "";const R=fvMonthRange(mon),ks=FV.filter(k=>R[k]),f=x=>Number(x).toLocaleString("en-US",{maximumFractionDigits:2});
+  if(!ks.length)return `<section class="card"><h3 style="margin:0 0 4px">📅 Month range · ${esc(monEn(mon))}</h3><p class="status-line" style="margin:0">No weights entered this month yet. Until then the PO uses the supplier range.</p></section>`;
+  return `<section class="card"><h3 style="margin:0 0 4px">📅 Month range · ${esc(monEn(mon))}</h3><p class="status-line" style="margin:0 0 8px">One range for the whole month, from the real weights. Every day's PO kg = pieces ÷ this range. It can still change until the last weight of the month is in, so download the month's POs after that.</p>
+  <div style="overflow-x:auto"><table class="sumt" style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left">Item</th><th>Pieces</th><th>Actual kg</th><th>Range (pcs / kg)</th><th>Days weighed</th><th>Last weight</th></tr></thead><tbody>
+  ${ks.map(k=>`<tr><td>${esc(INAME[k]||k)}</td><td dir="ltr">${f(R[k].pcs)}</td><td dir="ltr">${f(R[k].kg)}</td><td dir="ltr"><b>${R[k].r}</b></td><td dir="ltr">${R[k].n}</td><td>${esc(dShort(R[k].last))}</td></tr>`).join("")}</tbody></table></div></section>`}
 function poCalc(d){
   const tot={},rp={};let parcels=0;
   const kg0=Object.assign({},PPK0,S.po.ppk||{}),rk={};dayRows(d).forEach(r=>{if(!rcvPO(d,r))return;Object.entries(retOf(d,r).it).forEach(([k,v])=>{rp[k]=(rp[k]||0)+v;if(kg0[k]>0)rk[k]=r2((rk[k]||0)+r2(v/kg0[k]))})});
   poRows(d).forEach(r=>{parcels+=(r.am||0)+(r.pm||0);Object.entries(r.it||{}).forEach(([k,v])=>tot[k]=(tot[k]||0)+v)});
-  const kg=Object.assign({},PPK0,S.po.ppk||{}),miss=[];let fvkg=0,fvOk=true;
+  const kg=Object.assign({},PPK0,S.po.ppk||{}),miss=[],mr=fvMonthRange(d.slice(0,7));let fvkg=0,fvOk=true;
   const lines=PO_LINES.map(([code,name,u,price])=>{let q=0,note="";
     let src="";
-    if(u==="kg"){const pcs=tot[code]||0;if(pcs){const w=poWeighed(d,code);
-      if(w){const rkc=rk[code]||0;q=Math.max(0,r2(w.q-rkc));if(FV_SVC.includes(code))fvkg+=q;src="w";note="⚖ weighed: received "+w.in+" kg"+(w.ret?" − returned "+w.ret+" kg":"")+(rkc?" − "+rkc+" kg ("+rp[code]+" pcs, Waybill Tracker received)":"")+" ("+pcs+" pcs)"}
+    if(u==="kg"){const pcs=tot[code]||0;if(pcs){const w=poWeighed(d,code),m=mr[code];
+      if(m){q=r2(pcs/m.r);if(FV_SVC.includes(code))fvkg+=q;src="m";note="📅 month range: "+pcs+" pcs ÷ "+m.r+" pcs/kg ("+monEn(d.slice(0,7))+": "+m.pcs+" pcs ÷ "+m.kg+" kg weighed, "+m.n+" day"+(m.n>1?"s":"")+")"+(w?" · weighed this day: "+w.q+" kg":"")}
+      else if(w){const rkc=rk[code]||0;q=Math.max(0,r2(w.q-rkc));if(FV_SVC.includes(code))fvkg+=q;src="w";note="⚖ weighed: received "+w.in+" kg"+(w.ret?" − returned "+w.ret+" kg":"")+(rkc?" − "+rkc+" kg ("+rp[code]+" pcs, Waybill Tracker received)":"")+" ("+pcs+" pcs)"}
       else if(kg[code]>0){q=r2(pcs/kg[code]);if(FV_SVC.includes(code))fvkg+=q;src="r";note="≈ range: "+pcs+" pcs ÷ "+kg[code]+" pcs/kg"}else{fvOk=false;miss.push(INAME[code]||code);note=pcs+" pcs · pieces per kg missing"}}}
     else if(u==="pc")q=tot[code]||0;
     else if(u==="parcel")q=parcels;
@@ -872,7 +898,7 @@ function poCalcR(from,to){const days=poRangeDays(from,to),C=days.map(poCalc);
 function poCalcPart(d,keep){const F=poCalc(d),kg=Object.assign({},PPK0,S.po.ppk||{}),tot={};let parcels=0,fv=0;
   poRows(d).filter(r=>keep(d,r.id)).forEach(r=>{parcels+=(r.am||0)+(r.pm||0);Object.entries(r.it||{}).forEach(([k,v])=>tot[k]=(tot[k]||0)+v)});
   const lines=F.lines.map(l=>{let q=0;const pcs=tot[l.code]||0;
-    if(l.u==="kg"){if(pcs){q=l.src==="w"&&F.tot[l.code]?r2(l.q*pcs/F.tot[l.code]):l.src==="r"&&kg[l.code]>0?r2(pcs/kg[l.code]):0;if(FV_SVC.includes(l.code))fv+=q}}
+    if(l.u==="kg"){if(pcs){q=(l.src==="w"||l.src==="m")&&F.tot[l.code]?r2(l.q*pcs/F.tot[l.code]):l.src==="r"&&kg[l.code]>0?r2(pcs/kg[l.code]):0;if(FV_SVC.includes(l.code))fv+=q}}
     else if(l.u==="pc")q=pcs;else if(l.u==="parcel")q=parcels;else if(l.u==="fvpc")q=FV_SVC.reduce((a,k)=>a+(tot[k]||0),0);
     return Object.assign({},l,{q})});
   lines.forEach(l=>{if(l.u==="kgfv")l.q=r2(fv)});return {d,parcels,lines}}
@@ -930,7 +956,7 @@ function poFormHTML(c,kind){
   ${sumRow("Subtotal المجموع",m2(c.tr))}${sumRow("Sales tax / TVA ضريبة المبيعات",m2(c.trTva))}${sumRow("Delivery charge قيمة الشحن","")}${sumRow("Discount حسم على الفاتورة","")}${sumRow("Total Price السعر الكامل","<b>"+m2(c.trTotal)+"</b>")}
   ${poFoot()}</table></div>`;
   return `<div class="pf-wrap"><table class="pf" dir="rtl">${poHead("po",c.d,c.to)}
-  ${(n=>c.lines.map((l,i)=>l.q?`<tr><td>${++n}</td><td colspan="2" class="pf-desc">${esc(POF.desc[i]).replace(/\n/g,"<br>")}</td><td dir="ltr">${l.q||""}${l.src==="w"?' <small title="weighed">⚖</small>':l.src==="r"?' <small title="range: pieces ÷ pieces per kg">≈</small>':""}</td><td>${esc(POF.unit[i])}</td><td>USD</td><td dir="ltr">${POF.price[i]}</td><td dir="ltr">${m2(l.t)}</td><td></td></tr>`:"").join(""))(0)}
+  ${(n=>c.lines.map((l,i)=>l.q?`<tr><td>${++n}</td><td colspan="2" class="pf-desc">${esc(POF.desc[i]).replace(/\n/g,"<br>")}</td><td dir="ltr">${l.q||""}${l.src==="m"?' <small title="month range: pieces ÷ the month\'s pieces per kg">📅</small>':l.src==="w"?' <small title="weighed">⚖</small>':l.src==="r"?' <small title="range: pieces ÷ pieces per kg">≈</small>':""}</td><td>${esc(POF.unit[i])}</td><td>USD</td><td dir="ltr">${POF.price[i]}</td><td dir="ltr">${m2(l.t)}</td><td></td></tr>`:"").join(""))(0)}
   ${sumRow("Subtotal المجموع",m2(c.sub))}${sumRow("Sales tax / TVA ضريبة المبيعات",m2(c.tva))}${sumRow("Delivery charge قيمة الشحن","")}${sumRow("Discount حسم على الفاتورة",m2(c.disc))}${sumRow("Total Price السعر الكامل","<b>"+m2(c.total)+"</b>")}
   ${poFoot()}</table></div>`}
 function renderPOAny(kind){const tr=kind==="tr";
@@ -963,12 +989,12 @@ function renderPOAny(kind){const tr=kind==="tr";
     <section class="card"><b>📦 ${S.poR?"From – To":"Order"} · <span dir="ltr">${esc(lbR(c))}</span></b><p class="status-line" dir="ltr">${c.days.length} delivery days · ${c.parcels.toLocaleString("en-US")} snacks · $${money(tr?c.trTotal:c.total)}</p>
     <div class="bar"><button class="btn" type="button" data-pordl="${kind}|${c.d}|${c.to}">⬇ Excel · <span dir="ltr">${esc(lbR(c))}</span></button></div></section>${pcard}
     ${!tr&&c.miss.length?`<p class="warn-t">⚠ ناقص حبات بالكيلو لـ: ${esc(c.miss.join(", "))}</p>`:""}${!tr&&c.extra.length?`<p class="warn-t">⚠ أصناف مش موجودة بفورم الـPO: ${esc(c.extra.map(k=>INAME[k]||k).join(", "))}</p>`:""}
-    ${c.days.map(d=>(tr?"":poRetBox(d))+poSkipBox(d)).join("")}${poFormHTML(c,kind)}${tr?"":how}`}
+    ${c.days.map(d=>(tr?"":poRetBox(d))+poSkipBox(d)).join("")}${tr?"":fvMonthCard(c.d.slice(0,7))}${poFormHTML(c,kind)}${tr?"":how}`}
   return `${kgSet}${navHTML(days)}${rng}${wkSec}
   ${!tr&&c.miss.length?`<p class="warn-t">⚠ ناقص حبات بالكيلو لـ: ${esc(c.miss.join(", "))}</p>`:""}${!tr&&c.extra.length?`<p class="warn-t">⚠ أصناف مش موجودة بفورم الـPO: ${esc(c.extra.map(k=>INAME[k]||k).join(", "))}</p>`:""}
-  ${tr?"":poRetBox(S.day)}${poSkipBox(S.day)}${tr||S.day<WT_MANUAL_FROM?"":wtDiffNote(S.day)}
+  ${tr?"":poRetBox(S.day)}${poSkipBox(S.day)}${tr||S.day<WT_MANUAL_FROM?"":wtDiffNote(S.day)}${tr?"":fvMonthCard(S.day.slice(0,7))}
   ${poFormHTML(c,kind)}
-  ${tr?"":`${c.lines.some(l=>l.src)?`<p class="status-line">Fruits and vegetables: ⚖ = weighed (Received kg − Returned kg, Weights page) · ≈ = range (pieces ÷ pieces per kg, used when Received kg is empty).</p>`:""}${how}`}`}
+  ${tr?"":`${c.lines.some(l=>l.src)?`<p class="status-line">Fruits and vegetables: ${c.lines.some(l=>l.src==="m")?"📅 = month range (pieces ÷ the month's pieces per kg from the real weights) · ":""}⚖ = weighed (Received kg − Returned kg, Weights page) · ≈ = range (pieces ÷ pieces per kg, used when Received kg is empty).</p>`:""}${how}`}`}
 function renderPO(){return renderPOAny("po")}
 function poRetBox(d){const kg=Object.assign({},PPK0,S.po.ppk||{}),R=poRows(d).map(r=>[r,retDed(d,r)]).filter(x=>x[1]),sk=skipRows(d);
   if(!R.length&&!sk.length)return "";
@@ -1141,8 +1167,8 @@ async function ktrDownload(wk,kit){if(!S.downloads){toast("Download is not avail
 function renderTR(){const k=S.trKind==="kit";
   return `<div class="bar" role="group" aria-label="Transportation PO"><button class="chip" type="button" data-trkind="snack" aria-pressed="${!k}">🍎 Snack transport</button><button class="chip" type="button" data-trkind="kit" aria-pressed="${k}">🍲 Kitchen transport (weekly)</button></div>${k?renderKTR():renderPOAny("tr")}`}
 function pomCalc(mon,from,to){const t=todayISO(),days=sortedDays().filter(d=>d>=PO_FROM&&d.slice(0,7)===mon&&d<=t&&(!from||+d.slice(8)>=from)&&(!to||+d.slice(8)<=to)&&dayRows(d).length);
-  const L=PO_LINES.map(([code,name,u,price],i)=>({i,code,u,price,q:0,pcs:0,w:0,r:0}));let parcels=0,miss=new Set();const per=[];
-  days.forEach(d=>{const c=poCalc(d);c.lines.forEach((l,i)=>{L[i].q+=l.q||0;if(l.src==="w")L[i].w++;else if(l.src==="r")L[i].r++;if(l.u==="kg")L[i].pcs+=c.tot[l.code]||0;else if(l.u==="kgfv")L[i].pcs+=FV_SVC.reduce((a,k)=>a+(c.tot[k]||0),0)});c.miss.forEach(m=>miss.add(m));parcels+=c.parcels;per.push({d,parcels:c.parcels,total:c.total,tr:c.trTotal})});
+  const L=PO_LINES.map(([code,name,u,price],i)=>({i,code,u,price,q:0,pcs:0,w:0,r:0,m:0}));let parcels=0,miss=new Set();const per=[];
+  days.forEach(d=>{const c=poCalc(d);c.lines.forEach((l,i)=>{L[i].q+=l.q||0;if(l.src==="w")L[i].w++;else if(l.src==="r")L[i].r++;else if(l.src==="m")L[i].m++;if(l.u==="kg")L[i].pcs+=c.tot[l.code]||0;else if(l.u==="kgfv")L[i].pcs+=FV_SVC.reduce((a,k)=>a+(c.tot[k]||0),0)});c.miss.forEach(m=>miss.add(m));parcels+=c.parcels;per.push({d,parcels:c.parcels,total:c.total,tr:c.trTotal})});
   L.forEach(l=>{l.q=Math.round(l.q*100)/100;l.cost=l.q*l.price;l.tva=l.i>=9?l.cost*TVA:0;l.after=l.cost+l.tva});
   const sub=L.reduce((a,l)=>a+l.cost,0),tva=L.reduce((a,l)=>a+l.tva,0),disc=(sub+tva)*DISC,total=sub+tva-disc,tr=parcels*TRANS_PRICE,trTva=tr*TVA;
   return {mon,days,L,parcels,sub,tva,disc,total,tr,trTva,trTotal:tr+trTva,per,miss:[...miss]}}
@@ -1152,7 +1178,7 @@ function pomBlock(title,c,main){const $m=x=>"$"+money(x),f=n=>Number(n||0).toLoc
   if(!c.days.length)return `<section class="card"><h3 style="margin:0">${esc(title)}</h3><p class="status-line">No delivery days in this period yet.</p></section>`;
   return `<section class="card" style="${main?"border:2px solid var(--ok)":""}"><h3 style="margin:0 0 4px">${esc(title)}</h3><p class="status-line" style="margin:0 0 8px">${c.days.length} delivery days · ${esc(dShort(c.days[0]))} → ${esc(dShort(c.days[c.days.length-1]))} · ${f(c.parcels)} snacks</p>
   <div style="overflow-x:auto"><table class="sumt" style="width:100%;border-collapse:collapse"><thead><tr><th style="text-align:left">Item</th><th>Unit</th><th>Quantity</th><th>Unit price</th><th>Cost before TVA</th><th>TVA 11%</th><th>Cost after TVA</th></tr></thead><tbody>
-  ${rows.map(l=>`<tr><td>${esc(PO_LINES[l.i][1])}${l.w?` <small title="days weighed">⚖ ${l.w}d</small>`:""}${l.w&&l.r?` <small title="days by range">≈ ${l.r}d</small>`:""}</td><td>${esc(POF.unit[l.i])}</td><td dir="ltr">${f(l.q)}</td><td dir="ltr">${POF.price[l.i]}</td><td dir="ltr">${$m(l.cost)}</td><td dir="ltr">${l.tva?$m(l.tva):"-"}</td><td dir="ltr"><b>${$m(l.after)}</b></td></tr>`).join("")}
+  ${rows.map(l=>`<tr><td>${esc(PO_LINES[l.i][1])}${l.m?` <small title="days by the month range">📅 ${l.m}d</small>`:""}${l.w?` <small title="days weighed">⚖ ${l.w}d</small>`:""}${(l.w||l.m)&&l.r?` <small title="days by range">≈ ${l.r}d</small>`:""}</td><td>${esc(POF.unit[l.i])}</td><td dir="ltr">${f(l.q)}</td><td dir="ltr">${POF.price[l.i]}</td><td dir="ltr">${$m(l.cost)}</td><td dir="ltr">${l.tva?$m(l.tva):"-"}</td><td dir="ltr"><b>${$m(l.after)}</b></td></tr>`).join("")}
   <tr><td colspan="4"><b>Subtotal</b></td><td dir="ltr"><b>${$m(c.sub)}</b></td><td dir="ltr"><b>${$m(c.tva)}</b></td><td dir="ltr"><b>${$m(c.sub+c.tva)}</b></td></tr>
   <tr><td colspan="6">Discount (${DPCT}%)</td><td dir="ltr">- ${$m(c.disc)}</td></tr>
   <tr style="background:var(--ok-soft)"><td colspan="6"><b>Total Snack PO</b></td><td dir="ltr"><b>${$m(c.total)}</b></td></tr>
@@ -1196,7 +1222,7 @@ function renderPOM(){
   const m=S.pomMon,parts=pomParts(m).map(([t,a,b])=>[t,pomCalc(m,a,b)]),all=parts[2][1],$m=x=>"$"+money(x),f=n=>Number(n||0).toLocaleString("en-US",{maximumFractionDigits:2});
   const p1=parts[0][1];
   return `${ymBar(mons,m,"data-pommon")}<div class="bar" style="flex-wrap:wrap"><button class="btn" type="button" id="pomXls">⬇ Excel</button><button class="btn" type="button" data-pomonth="${m}" data-kind="all">⬇ ALL POs of ${esc(monName(m))} (Snack + Transportation + Kitchen, ZIP)</button></div>
-  <p class="status-line">Reconciliation periods: 1–15 and 16–end of month, then the whole month. Days until today only. Same quantities and prices as the daily PO.</p>
+  <p class="status-line">Reconciliation periods: 1–15 and 16–end of month, then the whole month. Days until today only. Same quantities and prices as the daily PO.</p>${fvMonthCard(m)}
   ${all.miss.length?`<p class="warn-t">⚠ Pieces per kg missing for: ${esc(all.miss.join(", "))}</p>`:""}
   ${parts.map(([t,c],k)=>pomBlock(t,c,k===2)).join("")}
   ${pomRetBlock(all.days)}
@@ -1725,7 +1751,7 @@ function repData(m,pi){
     cols:[["Date",13],["Schools",7,1],["Snack sch.",7,1],["Nearby sch.",7,1],["AM",8,1],["PM",8,1],["Main",9,1],["Allergy",8,1],["Total snacks",10,1],["Remarks",23]],
     rows:daily,total:["Total "+days.length+" days",R.T.sch+" schools","","",T.am,T.pm,tot-T.alg,T.alg,tot,""]});
   // items
-  const kg=Object.assign({},PPK0,S.po.ppk||{});const ks=Object.keys(it).sort((x,y)=>it[y]-it[x]);
+  const kg=Object.assign({},PPK0,S.po.ppk||{}),mrR=fvMonthRange(m);Object.keys(mrR).forEach(k=>kg[k]=mrR[k].r);const ks=Object.keys(it).sort((x,y)=>it[y]-it[x]);
   R.secs.push({k:"items",title:"Items distributed",intro:"Pieces per item. Estimated kg for fruits and vegetables = pieces ÷ pieces per kg (same basis as the PO).",
     cols:[["Item",30],["Main",15,1],["Allergy",15,1],["Total pieces",17,1],["Est. kg",13,1],["Pcs / kg",10,1]],
     rows:ks.map(k=>[INAME[k]||k,it[k]-(ai[k]||0),ai[k]||"",it[k],FV.includes(k)&&kg[k]>0?r2(it[k]/kg[k]):"",FV.includes(k)&&kg[k]>0?kg[k]:""])});
